@@ -1,7 +1,8 @@
 # Design
 
-Status: **draft, waiting for approval** (2026-12-24). Lines marked *proposal* are choices
-made while writing this, not requests from the owner.
+Status: planning (2026-12-24). The owner chose Go with Wish and Bubble Tea and asked for the
+smallest possible pod permissions. Lines marked *proposal* are choices made while writing
+this; they stand until the owner changes them.
 
 ## Intent
 
@@ -13,7 +14,9 @@ Given by the owner:
 - SSH as the only way in, terminal.shop-like experience.
 - The port is set through an env variable.
 - Runs as a Deployment on the existing k3s cluster.
-- Project structure and workflow like [link](https://github.com/kgh852/link). Language is free.
+- [link](https://github.com/kgh852/link) is a reference for how to work, not something to copy.
+  CI and the image are designed for this app.
+- Strangers connect directly to the pod, so it runs with the least permission possible.
 
 ### Goals
 
@@ -66,11 +69,11 @@ Side columns collapse on narrow terminals: online list first, then rooms.
 | Topic | *Proposal* |
 |---|---|
 | Account | SHA-256 fingerprint of the public key. Another key is another account. |
-| Nickname | Unique ignoring case, 2 to 16 letters, digits, `-` or `_`, Hangul allowed. The SSH user name is only a prefilled suggestion. |
+| Nickname | Unique ignoring case, 2 to 16 characters from `a-z A-Z 0-9 _ -` and Hangul syllables. The SSH user name is only a prefilled suggestion. |
 | No SSH key | Enters as a read-only guest and sees how to create a key with `ssh-keygen`. |
 | Rooms | Public. `lobby` exists from the start; only an admin creates more. |
 | History | Last 100 messages on entry, older on scroll. Deleted after 30 days. |
-| Admin | Fingerprints listed in env. Can delete a message, ban a key, create a room. |
+| Admin | Fingerprints listed in env. `/room name`, `/delete nick [count]`, `/ban nick`, `/unban nick`. Everyone has `/nick name`. |
 
 Moderation is in the first version because a public chat without it cannot be cleaned up
 except by editing the database.
@@ -81,8 +84,8 @@ except by editing the database.
 
 | Option | For | Against |
 |---|---|---|
-| **Go, Wish + Bubble Tea** (*recommended*) | SSH server and terminal UI made to work together; one static binary; link's Dockerfile, CI and config pattern carry over | UI state in Elm style takes some learning |
-| Rust, russh + ratatui | Lower memory per session | Joining SSH channels to the UI is our own code; none of link's build is reusable |
+| **Go, Wish + Bubble Tea** (*chosen*) | SSH server and terminal UI made to work together; one static binary, so the image needs no shell or libraries | UI state in Elm style takes some learning |
+| Rust, russh + ratatui | Lower memory per session | Joining SSH channels to the UI is our own code |
 | OpenSSH with a forced command | sshd handles the protocol | One process per user, sshd and accounts in the container, needs separate IPC between users |
 
 Versions checked 2026-12-24: `charm.land/wish/v2` v2.0.6, `charm.land/bubbletea/v2`
@@ -162,7 +165,11 @@ presence (session_id, user_id, room_id, pod, heartbeat_at)
 - **Escape sequences**: control characters are stripped from all user text, including bidi
   overrides and OSC sequences, which could move the cursor or write to a clipboard.
 - **Session type**: requires a PTY. Exec, SFTP and forwarding requests are refused.
-- **Dead connections**: SSH keepalives close sessions whose network disappeared.
+- **Dead connections**: a keepalive every 30 s must be answered within 15 s, or the connection
+  is closed.
+- **Terminal size**: comes from the client and can be any 32-bit number. Clamped to 300x100 so
+  one client cannot make the pod allocate gigabytes.
+- **PTY**: emulated by the library. No real `/dev/pts` device is opened.
 
 ## Abuse limits
 
@@ -172,10 +179,14 @@ presence (session_id, user_id, room_id, pod, heartbeat_at)
 |---|---|
 | Sessions per IP | 5 |
 | New connections per IP | 20 per minute |
+| New accounts per IP | 3 per hour |
 | Sessions per pod | 200 |
 | Time to finish the handshake | 10 s |
 | Messages per user | 5 per 5 s |
 | Message length | 500 characters |
+
+Anyone can make another key, so a ban stops a person only until they do. The new-account limit
+slows that down. Closing it fully needs invites.
 
 IPs exist only in memory for these counters. They are neither stored nor logged.
 
@@ -185,7 +196,7 @@ IPs exist only in memory for these counters. They are neither stored nor logged.
 |---|---|---|---|
 | `CHAT_SSH_PORT` | | `2222` | Port the app listens on |
 | `CHAT_SSH_HOST_KEY` | yes, secret | | Ed25519 private key, OpenSSH format, base64 |
-| `CHAT_DATABASE_URL` | yes, secret | | Direct Postgres address, not a transaction-mode pooler |
+| `CHAT_DATABASE_URL` | yes, secret | | Uses 5 connections per pod. Direct Postgres address, not a transaction-mode pooler |
 | `CHAT_OPS_PORT` | | `9090` | Probes and metrics, never exposed publicly |
 | `CHAT_ADMIN_FINGERPRINTS` | | empty | Comma-separated `SHA256:...` |
 | `CHAT_MESSAGE_RETENTION` | | `720h` | |
@@ -210,7 +221,42 @@ SSH cannot move a live session to another pod, so **every deploy disconnects use
 run the command again and find their history. A second replica does not avoid this; it only
 means one pod's failure drops part of the users.
 
-What lab must provide:
+### Pod permissions
+
+The app must work with all of this in place, and CI runs the image under the same limits so a
+change that needs more fails there first.
+
+| Limit | Setting | Stops |
+|---|---|---|
+| Kubernetes API | `automountServiceAccountToken: false`, own ServiceAccount, no Role | Using the pod to control the cluster |
+| User | `runAsNonRoot`, UID 65532 | Root in the container |
+| Privileges | `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault` | Gaining rights or using rare system calls |
+| Disk | `readOnlyRootFilesystem: true`, no volumes | Leaving tools behind |
+| Image | distroless static: no shell, no package manager | Running anything but the app |
+| Network out | Postgres and cluster DNS only | Reaching other pods, the node, cloud metadata or the internet |
+| Network in | SSH port from anywhere, ops port from Prometheus only | Reading metrics from outside |
+| Database | Role that owns only the `chat` database; no superuser, `CREATEDB` or `CREATEROLE` | Reading other apps' data |
+| Resources | Memory, CPU and ephemeral storage limits | Starving the node |
+| Namespace | Own namespace with Pod Security `restricted` enforced | A later manifest quietly loosening the above |
+
+The app applies its own migrations, so its role can change its own tables. A separate migration
+role was left out: a stolen data-only role could still delete every row, so it would add a
+second secret for little protection.
+
+The host key and database password are in the process environment. Someone who takes over the
+process can read both; the network rule keeps the database reachable only from inside.
+
+### CI
+
+| Step | When | Why here |
+|---|---|---|
+| Lint, `govulncheck`, `go test -race` with Postgres | PR and `main` | The SSH and crypto libraries face the internet, so known vulnerabilities block a merge |
+| Build the image, run it with the pod limits, connect with real OpenSSH | PR and `main` | Go's SSH client behaves differently from the one users have |
+| Push the image | `v*` tag only | Nothing deploys untagged images |
+
+Only the push job gets `packages: write`. No job can write to the repository.
+
+### What lab must provide
 
 | Piece | What to set |
 |---|---|
@@ -238,16 +284,11 @@ What lab must provide:
 
 ## Build order
 
-One PR each, every step runnable:
-
-1. Config, ops endpoints, Dockerfile, compose, CI.
-2. SSH server with host key, authentication and limits, showing a static screen.
-3. Postgres, accounts, nickname screen.
-4. One room: send, deliver across pods, history.
-5. Rooms, online list, moderation.
-6. Load measurement, resource limits, docs, `v0.1.0`.
+See the [plan](superpowers/plans/2026-12-24-chat-v1.md). One PR per task, every step runnable.
 
 ## Open questions
+
+The plan goes ahead with the proposals above: open entry, and read-only without a key.
 
 1. Who is it for: visitors arriving from the portfolio, or a group who know each other? This
    decides whether open entry is right or an invite is needed.

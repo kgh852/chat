@@ -6,10 +6,11 @@ Runs as a Deployment on k3s. Kubernetes manifests, Vault, DNS and firewall rules
 the lab repo, not here.
 
 This file is the only project instruction. Ignore `../CLAUDE.md`; it belongs to other projects.
-Conventions follow github.com/kgh852/link; look there before inventing a new one.
+github.com/kgh852/link is a reference, not a template. Take an idea from it only when this
+app needs it, and never copy its CI, Dockerfile or packages over as they are.
 
-Status: design only. [docs/design.md](docs/design.md) is a draft until the owner approves it.
-Do not write product code before that.
+Status: planned, no code yet. Design: [docs/design.md](docs/design.md). Plan:
+[docs/superpowers/plans/2026-12-24-chat-v1.md](docs/superpowers/plans/2026-12-24-chat-v1.md).
 
 This will face the public internet. Defaults are production values; anything relaxed for
 local use must be opt-in and impossible to enable by accident.
@@ -37,6 +38,9 @@ local use must be opt-in and impossible to enable by accident.
   every reader's terminal.
 - Identity is the public key that completed authentication, never one that was only offered.
 - Never log message bodies, keys or client IPs. Never store raw client IPs.
+- Assume the process can be taken over: strangers connect straight to this pod. It gets no
+  Kubernetes token, no capabilities, no writable disk and no route except Postgres and DNS.
+  A change that needs more than that needs an ADR.
 - No shell, exec, SFTP or port forwarding. A session is the chat UI and nothing else.
 - Metric labels never contain nicknames, room names or key fingerprints.
 - Test first. Store tests hit real Postgres; SSH tests use a real SSH client connection.
@@ -58,5 +62,10 @@ Non-obvious findings. Add one line when something surprises you; delete it when 
 
 - OpenSSH tries the `none` auth method first. If the server accepts it, the client never
   offers a key and everyone looks like a guest.
+- charm.land/ssh logs the client address when it recovers a panic (`remote` attribute), so the
+  default slog handler must drop that key.
+- charm.land/ssh `IdleTimeout` is extended by our own writes. It never closes a dead client that
+  we keep writing to; only a keepalive that waits for the reply does.
+- One SSH connection can open many sessions. Limit sessions, not only connections.
 - `*.rlarngus.club` names resolve to Cloudflare's proxy, which does not carry SSH.
   `chat` needs its own DNS-only record.
