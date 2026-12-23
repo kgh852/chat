@@ -1,0 +1,1 @@
+MSYS_NO_PATHCONV=1 docker run --rm -m 3g -v "$(pwd -W):/src" -v "$(cygpath -m "$(go env GOMODCACHE)"):/go/pkg/mod" -v chat-lint-cache:/root/.cache -w /src golangci/golangci-lint:v2.16.0 golangci-lint run
