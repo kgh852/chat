@@ -1,0 +1,11 @@
+.env
+*.local
+/chat
+/chat.exe
+/bin/
+/dist/
+coverage.out
+.idea/
+.vscode/
+*.pem
+*_ed25519
