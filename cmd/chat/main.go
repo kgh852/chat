@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,6 +15,12 @@ import (
 
 	"github.com/kgh852/chat/internal/config"
 	"github.com/kgh852/chat/internal/ops"
+	"github.com/kgh852/chat/internal/sshd"
+)
+
+const (
+	stopTimeout   = 10 * time.Second
+	restartNotice = "Server is restarting. Run the same command to come back."
 )
 
 var version = "dev"
@@ -57,31 +62,54 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer) error
 	}
 	slog.SetDefault(ops.NewLogger(out, cfg.LogLevel, cfg.LogFormat))
 
+	metrics := ops.NewMetrics(version)
 	health := &ops.Health{}
 	ready := func(context.Context) error { return nil }
-	opsServer := &http.Server{
-		Handler:           ops.NewHandler(ops.NewMetrics(version), health, ready),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	opsListener, err := listen(ctx, cfg.OpsPort)
+	sshServer, err := sshd.New(cfg.HostKeyPEM, sshd.DefaultLimits(), newWelcome, metrics)
 	if err != nil {
 		return err
 	}
-	failed := make(chan error, 1)
-	go func() { failed <- opsServer.Serve(opsListener) }()
-	slog.Info("started", "version", version, "ops_port", cfg.OpsPort)
+	opsServer := &http.Server{
+		Handler:           ops.NewHandler(metrics, health, ready),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	defer func() { _ = opsServer.Close() }()
+
+	failed := make(chan error, 2)
+	if err := start(ctx, cfg.OpsPort, opsServer.Serve, failed); err != nil {
+		return err
+	}
+	if err := start(ctx, cfg.SSHPort, sshServer.Serve, failed); err != nil {
+		return err
+	}
+	slog.Info("started", "version", version, "ssh_port", cfg.SSHPort, "ops_port", cfg.OpsPort)
 
 	select {
 	case err := <-failed:
-		return fmt.Errorf("ops server: %w", err)
+		return err
 	case <-ctx.Done():
 	}
 	health.SetDraining()
 	time.Sleep(cfg.ShutdownDrainDelay)
-	if err := opsServer.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("ops server: %w", err)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	defer cancel()
+	if err := sshServer.Stop(stopCtx, restartNotice); err != nil {
+		slog.Warn("sessions cut off", "error", err)
 	}
 	slog.Info("stopped")
+	return nil
+}
+
+func start(ctx context.Context, port int, serve func(net.Listener) error, failed chan<- error) error {
+	l, err := listen(ctx, port)
+	if err != nil {
+		return err
+	}
+	go func() {
+		if err := serve(l); err != nil {
+			failed <- err
+		}
+	}()
 	return nil
 }
 

@@ -53,6 +53,14 @@ jobs:
       - run: cp .env.example .env && go run ./cmd/chat keygen >> .env
       - run: docker compose up -d --build
       - run: timeout 60 sh -c 'until curl -sf http://127.0.0.1:19090/readyz; do sleep 1; done'
+      - name: Connect with OpenSSH and see the server stop cleanly
+        run: |
+          ssh-keygen -q -t ed25519 -N '' -f key
+          sleep 30 | ssh -tt -i key -o StrictHostKeyChecking=no -p 2222 127.0.0.1 > out.txt &
+          timeout 15 sh -c 'until grep -aq Terminal out.txt; do sleep 0.5; done'
+          docker compose stop app
+          grep -aq 'Server is restarting' out.txt
+          test "$(docker compose ps -a app --format '{{.ExitCode}}')" = 0
       - if: failure()
         run: docker compose logs --no-color | tail -100
 
