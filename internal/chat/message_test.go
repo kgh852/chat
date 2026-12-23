@@ -1,0 +1,132 @@
+package chat_test
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/kgh852/chat/internal/chat"
+	"github.com/kgh852/chat/internal/store"
+)
+
+func (f fixture) join(t *testing.T, n int, nickname string) chat.Account {
+	t.Helper()
+	a, err := f.Register(t.Context(), person(n), nickname)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func (f fixture) lobby(t *testing.T) store.Room {
+	t.Helper()
+	rooms, err := f.Rooms(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rooms) != 1 || rooms[0].Name != "lobby" {
+		t.Fatalf("rooms = %+v", rooms)
+	}
+	return rooms[0]
+}
+
+func TestSendRules(t *testing.T) {
+	f := setup(t)
+	room := f.lobby(t).ID
+	mina := f.join(t, 1, "mina")
+
+	if err := f.Send(t.Context(), chat.Account{Guest: true}, room, "hi"); !errors.Is(err, chat.ErrReadOnly) {
+		t.Errorf("guest: %v", err)
+	}
+	for _, body := range []string{"", "  ", "\x1b\x07"} {
+		if err := f.Send(t.Context(), mina, room, body); !errors.Is(err, chat.ErrEmpty) {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+	for i := range 5 {
+		if err := f.Send(t.Context(), mina, room, strings.Repeat("한", 501)); err != nil {
+			t.Fatalf("message %d: %v", i, err)
+		}
+	}
+	if err := f.Send(t.Context(), mina, room, "hi"); !errors.Is(err, chat.ErrTooFast) {
+		t.Errorf("sixth: %v", err)
+	}
+	f.clock.Advance(5 * time.Second)
+	if err := f.Send(t.Context(), mina, room, "hi"); err != nil {
+		t.Errorf("after a pause: %v", err)
+	}
+	history, err := f.History(t.Context(), room, 0)
+	if err != nil || len(history) != 6 {
+		t.Fatalf("%d messages, %v", len(history), err)
+	}
+	if n := utf8.RuneCountInString(history[0].Body); n != 500 || history[0].Nickname != "mina" {
+		t.Errorf("stored %d runes by %q", n, history[0].Nickname)
+	}
+}
+
+func TestBannedCannotLoginOrSend(t *testing.T) {
+	f := setup(t)
+	mina := f.join(t, 1, "mina")
+	if err := f.store.SetBanned(t.Context(), mina.UserID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Send(t.Context(), mina, f.lobby(t).ID, "hi"); !errors.Is(err, chat.ErrBanned) {
+		t.Errorf("send: %v", err)
+	}
+	if _, err := f.Login(t.Context(), person(1)); !errors.Is(err, chat.ErrBanned) {
+		t.Errorf("login: %v", err)
+	}
+	if _, err := f.Register(t.Context(), person(1), "again"); !errors.Is(err, chat.ErrBanned) {
+		t.Errorf("register: %v", err)
+	}
+}
+
+func TestHistoryPages(t *testing.T) {
+	f := setup(t)
+	room, mina := f.lobby(t).ID, f.join(t, 1, "mina")
+	for i := range 250 {
+		if _, err := f.store.InsertMessage(t.Context(), room, mina.UserID, fmt.Sprint(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, before := 250, int64(0)
+	for _, size := range []int{100, 100, 50, 0} {
+		page, err := f.History(t.Context(), room, before)
+		if err != nil || len(page) != size {
+			t.Fatalf("page of %d, want %d: %v", len(page), size, err)
+		}
+		for i := len(page) - 1; i >= 0; i-- {
+			next--
+			if page[i].Body != fmt.Sprint(next) {
+				t.Fatalf("got %s, want %d", page[i].Body, next)
+			}
+		}
+		if size > 0 {
+			before = page[0].ID
+		}
+	}
+}
+
+func TestSendWhilePostgresIsDown(t *testing.T) {
+	f := setup(t)
+	room, mina := f.lobby(t).ID, f.join(t, 1, "mina")
+	f.db.Block(t)
+	started := time.Now()
+	if err := f.Send(t.Context(), mina, room, "lost"); err == nil {
+		t.Error("sent without a database")
+	}
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("took %v", took)
+	}
+	f.db.Unblock(t)
+	deadline := time.Now().Add(10 * time.Second)
+	for f.Send(t.Context(), mina, room, "back") != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("never recovered")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}

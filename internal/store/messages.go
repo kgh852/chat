@@ -1,0 +1,100 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const Channel = "chat"
+
+type Message struct {
+	ID       int64
+	RoomID   int64
+	UserID   int64
+	Nickname string
+	Body     string
+	At       time.Time
+}
+
+type Notice struct {
+	Kind string    `json:"kind"`
+	ID   int64     `json:"id,omitempty"`
+	Room int64     `json:"room,omitempty"`
+	User int64     `json:"user,omitempty"`
+	Sent time.Time `json:"sent,omitzero"`
+}
+
+const (
+	NoticeMessage = "message"
+
+	messageQuery = `SELECT m.id, m.room_id, m.user_id, u.nickname, m.body, m.created_at
+		FROM messages m JOIN users u ON u.id = m.user_id
+		WHERE m.deleted_at IS NULL AND `
+)
+
+func notify(ctx context.Context, tx pgx.Tx, n Notice) error {
+	n.Sent = time.Now()
+	payload, err := json.Marshal(n)
+	if err != nil {
+		return fmt.Errorf("encode notice: %w", err)
+	}
+	_, err = tx.Exec(ctx, "SELECT pg_notify($1, $2)", Channel, string(payload))
+	return err
+}
+
+func (s *Store) InsertMessage(ctx context.Context, roomID, userID int64, body string) (Message, error) {
+	m := Message{RoomID: roomID, UserID: userID, Body: body}
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `WITH author AS (SELECT id, nickname FROM users WHERE id = $2 AND banned_at IS NULL),
+			added AS (INSERT INTO messages (room_id, user_id, body) SELECT $1, id, $3 FROM author RETURNING id, created_at)
+			SELECT added.id, added.created_at, author.nickname FROM added, author`,
+			roomID, userID, body).Scan(&m.ID, &m.At, &m.Nickname)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return notify(ctx, tx, Notice{Kind: NoticeMessage, ID: m.ID, Room: roomID, User: userID})
+	})
+	if err != nil {
+		return Message{}, fmt.Errorf("insert message: %w", err)
+	}
+	return m, nil
+}
+
+func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
+	found, err := s.messages(ctx, messageQuery+"m.id = $1", id)
+	if err != nil {
+		return Message{}, err
+	}
+	if len(found) == 0 {
+		return Message{}, ErrNotFound
+	}
+	return found[0], nil
+}
+
+func (s *Store) MessagesBefore(ctx context.Context, roomID, beforeID int64, limit int) ([]Message, error) {
+	page, err := s.messages(ctx,
+		messageQuery+"m.room_id = $1 AND ($2 = 0 OR m.id < $2) ORDER BY m.id DESC LIMIT $3", roomID, beforeID, limit)
+	slices.Reverse(page)
+	return page, err
+}
+
+func (s *Store) messages(ctx context.Context, query string, args ...any) ([]Message, error) {
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read messages: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Message])
+	if err != nil {
+		return nil, fmt.Errorf("read messages: %w", err)
+	}
+	return found, nil
+}
