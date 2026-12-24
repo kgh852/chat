@@ -196,3 +196,42 @@ func TestAccountLimit(t *testing.T) {
 		t.Errorf("after an hour: %v", err)
 	}
 }
+
+func TestRenameOncePerHour(t *testing.T) {
+	f := setup(t)
+	mina, other := f.join(t, 1, "mina"), f.join(t, 2, "other")
+	if _, err := f.Rename(t.Context(), mina, "other"); !errors.Is(err, store.ErrNicknameTaken) {
+		t.Fatal(err)
+	}
+	if _, err := f.Rename(t.Context(), mina, "mina2"); err != nil {
+		t.Fatalf("a refused rename must not use up the limit: %v", err)
+	}
+	if _, err := f.Rename(t.Context(), mina, "mina3"); !errors.Is(err, chat.ErrRenamedRecently) {
+		t.Errorf("second rename: %v", err)
+	}
+	if _, err := f.Rename(t.Context(), other, "other2"); err != nil {
+		t.Errorf("someone else: %v", err)
+	}
+	f.clock.Advance(time.Hour)
+	if _, err := f.Rename(t.Context(), mina, "mina3"); err != nil {
+		t.Errorf("an hour later: %v", err)
+	}
+}
+
+func TestOldNicknameStaysWithItsOwner(t *testing.T) {
+	f := setup(t)
+	mina, other := f.join(t, 1, "mina"), f.join(t, 2, "other")
+	if _, err := f.Rename(t.Context(), mina, "mina2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Rename(t.Context(), other, "MINA"); !errors.Is(err, store.ErrNicknameTaken) {
+		t.Errorf("rename to a former name: %v", err)
+	}
+	if _, err := f.Register(t.Context(), person(3), "mina"); !errors.Is(err, store.ErrNicknameTaken) {
+		t.Errorf("register a former name: %v", err)
+	}
+	f.clock.Advance(time.Hour)
+	if back, err := f.Rename(t.Context(), mina, "mina"); err != nil || back.Nickname != "mina" {
+		t.Errorf("taking the own name back: %+v, %v", back, err)
+	}
+}

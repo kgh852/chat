@@ -33,7 +33,7 @@ func (a *app) refreshPresence() tea.Cmd {
 	if beat {
 		a.lastBeat = time.Now()
 	}
-	return func() tea.Msg {
+	return a.read(func() tea.Msg {
 		if beat {
 			if err := a.chat.Beat(a.ctx, account, a.session, room); err != nil {
 				return onlineLoaded{room: room, err: err}
@@ -41,7 +41,7 @@ func (a *app) refreshPresence() tea.Cmd {
 		}
 		names, err := a.chat.Online(a.ctx, room)
 		return onlineLoaded{room, names, err}
-	}
+	})
 }
 
 func (a *app) leave() {

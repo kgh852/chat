@@ -20,6 +20,7 @@ const (
 	onlineColumn    = 17
 	roomNameWidth   = 11
 	maxUnread       = 99
+	switchPause     = 150 * time.Millisecond
 	roomsFrom       = 50
 	onlineFrom      = 72
 	fullChromeFrom  = 8
@@ -122,7 +123,7 @@ func (a *app) reload() tea.Cmd {
 	}
 	a.loading, a.arrived = true, nil
 	feed, room := a.feed, a.room.ID
-	return func() tea.Msg {
+	return a.read(func() tea.Msg {
 		loaded := historyLoaded{feed: feed}
 		if _, loaded.err = a.chat.Login(a.ctx, a.id); loaded.err != nil {
 			return loaded
@@ -132,6 +133,27 @@ func (a *app) reload() tea.Cmd {
 		}
 		loaded.page, loaded.err = a.chat.History(a.ctx, room, 0)
 		return loaded
+	})
+}
+
+func (a *app) read(query func() tea.Msg) tea.Cmd {
+	ctx, wait := a.feedCtx, time.Until(a.readFrom)
+	return func() tea.Msg {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case a.reading <- struct{}{}:
+		}
+		defer func() { <-a.reading }()
+		if ctx.Err() != nil {
+			return nil
+		}
+		return query()
 	}
 }
 
@@ -168,10 +190,10 @@ func (a *app) loadOlder() tea.Cmd {
 	}
 	a.older = true
 	load, room := a.loads, a.room.ID
-	return func() tea.Msg {
+	return a.read(func() tea.Msg {
 		page, err := a.chat.History(a.ctx, room, before)
 		return olderLoaded{load, page, err}
-	}
+	})
 }
 
 func (a *app) onOlder(msg olderLoaded) {
@@ -208,6 +230,7 @@ func (a *app) roomKey(msg tea.KeyPressMsg) tea.Cmd {
 func (a *app) nextRoom() tea.Cmd {
 	for i, room := range a.rooms {
 		if room.ID == a.room.ID && len(a.rooms) > 1 {
+			a.readFrom = time.Now().Add(switchPause)
 			return a.openRoom(a.rooms[(i+1)%len(a.rooms)])
 		}
 	}
