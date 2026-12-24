@@ -229,3 +229,24 @@ lost:
 Live heap was 138 MiB, 104 MiB of it screen buffers. The rest of the peak is garbage waiting for
 collection, and delivery time has room, so the next attempt collects earlier: `GOGC=30`. The
 criteria stay the same.
+
+### Third attempt: missed
+
+2026-12-24, idle PC, `GOGC=30`, no message lost:
+
+| Run | Terminal | p50 | p99 | Peak RSS | Result |
+|---|---|---|---|---|---|
+| 1 | 120x40 | 14 ms | 53 ms | 227 MiB | pass |
+| 2 | 200x60 | 235 ms | 1356 ms | 425 MiB | missed p99 |
+| 3 | 120x40 | 15 ms | 61 ms | 224 MiB | pass |
+| 4 | 200x60 | 52 ms | 470 ms | 411 MiB | pass |
+| 5, `GOMEMLIMIT=off` | 200x60 | 30 ms | 132 ms | 532 MiB | missed memory |
+
+At `GOMEMLIMIT` the collector runs without pause: background marking took 16% of the CPU in run 4
+and 6% in run 5. 100 of the largest terminals need more than the pod has.
+
+## Third criteria, for 70 sessions
+
+Written before measuring. Scaling run 5 by session count gives about 378 MiB for 70 sessions,
+below `GOMEMLIMIT=410MiB`. The per-pod limit drops to 70. `GOGC=30`, the same message load, the
+same conditions as the second criteria, two runs each, all must pass.

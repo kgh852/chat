@@ -27,7 +27,7 @@ type Limits struct {
 func DefaultLimits() Limits {
 	return Limits{
 		SessionsPerIP:             5,
-		SessionsPerPod:            100,
+		SessionsPerPod:            70,
 		ConnectionsPerIPPerMinute: 20,
 		HandshakeTimeout:          60 * time.Second,
 		UnusedTimeout:             15 * time.Second,

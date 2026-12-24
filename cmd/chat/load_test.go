@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	loadSessions  = 100
+	loadSessions  = 70
 	loadObservers = 20
 	loadPerSecond = 10
 	loadDuration  = 40 * time.Second

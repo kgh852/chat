@@ -187,7 +187,7 @@ presence (session_id, user_id, room_id, heartbeat_at)
 | Input that never completes a key or a paste | 128 KiB, then the session ends |
 | Requests on a session | 1 KiB each, 8 color variables, anything unknown refused |
 | New accounts per IP | 3 per hour |
-| Sessions per pod | 100, set by [measured memory](run.md#load-criteria) |
+| Sessions per pod | 70, set by [measured memory](run.md#load-criteria) |
 | Time to finish the handshake | 60 s, so a first visitor can answer the host key question |
 | Messages per user | 5 per 5 s |
 | Message length | 500 characters |
