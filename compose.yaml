@@ -1,0 +1,30 @@
+name: chat
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: chat
+      POSTGRES_DB: chat
+    ports: ["127.0.0.1:15432:5432"]
+    volumes: [postgres:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "chat"]
+      interval: 2s
+      retries: 30
+
+  app:
+    build: .
+    env_file: .env
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100
+    ports: ["127.0.0.1:2222:2222", "127.0.0.1:19090:9090"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+volumes:
+  postgres:
