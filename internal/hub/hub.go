@@ -153,14 +153,22 @@ func (h *Hub) dispatch(ctx context.Context, payload string) {
 	if !n.Sent.IsZero() {
 		h.metrics.Delivery.Observe(max(time.Since(n.Sent), 0).Seconds())
 	}
-	if n.Kind == store.NoticeMessage {
+	switch n.Kind {
+	case store.NoticeMessage:
 		h.deliverMessage(ctx, n)
+	case store.NoticeGone:
+		h.send(inRoom(n.Room), Event{Kind: MessagesGone, RoomID: n.Room})
+	case store.NoticeRooms:
+		h.broadcast(Event{Kind: RoomsChanged})
+	case store.NoticeBanned:
+		h.broadcast(Event{Kind: UserBanned, UserID: n.User})
 	}
 }
 
 func (h *Hub) deliverMessage(ctx context.Context, n store.Notice) {
-	inRoom := func(s *Subscription) bool { return s.roomID == n.Room }
-	if !h.any(inRoom) {
+	here := inRoom(n.Room)
+	h.send(func(s *Subscription) bool { return !here(s) }, Event{Kind: MessagePosted, RoomID: n.Room, UserID: n.User})
+	if !h.any(here) {
 		return
 	}
 	reading, cancel := context.WithTimeout(ctx, queryTimeout)
@@ -171,10 +179,14 @@ func (h *Hub) deliverMessage(ctx context.Context, n store.Notice) {
 	}
 	if err != nil {
 		h.metrics.DependencyErrors.WithLabelValues("postgres").Inc()
-		h.send(inRoom, Event{Kind: Missed})
+		h.send(here, Event{Kind: Missed})
 		return
 	}
-	h.send(inRoom, Event{Kind: MessagePosted, RoomID: n.Room, UserID: n.User, Message: m})
+	h.send(here, Event{Kind: MessagePosted, RoomID: n.Room, UserID: n.User, Message: m})
+}
+
+func inRoom(roomID int64) func(*Subscription) bool {
+	return func(s *Subscription) bool { return s.roomID == roomID }
 }
 
 func (h *Hub) any(match func(*Subscription) bool) bool {

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/kgh852/chat/internal/chat"
 	"github.com/kgh852/chat/internal/hub"
 	"github.com/kgh852/chat/internal/store"
 )
@@ -16,6 +18,8 @@ import (
 const (
 	roomsColumn     = 16
 	onlineColumn    = 17
+	roomNameWidth   = 11
+	maxUnread       = 99
 	roomsFrom       = 50
 	onlineFrom      = 72
 	fullChromeFrom  = 8
@@ -23,8 +27,6 @@ const (
 	smallChrome     = 2
 	guestInput      = "Read-only. Create a key with: ssh-keygen -t ed25519"
 	keysHelp        = "enter send   tab switch room   pgup history   /help   ctrl+c quit"
-	unknownCommand  = "Unknown command. Try /help"
-	userCommands    = "/nick name"
 	columnSeparator = "│"
 )
 
@@ -61,7 +63,9 @@ func (a *app) openRoom(room store.Room) tea.Cmd {
 	a.log = messageLog{}
 	a.loading, a.reloadDue, a.older = false, false, false
 	a.resize(a.width, a.height)
-	return tea.Batch(a.reload(), waitForEvent(ctx, feed))
+	delete(a.unread, room.ID)
+	a.online, a.lastBeat = nil, time.Time{}
+	return tea.Batch(a.reload(), waitForEvent(ctx, feed), a.refreshPresence())
 }
 
 func waitForEvent(ctx context.Context, feed Feed) tea.Cmd {
@@ -79,17 +83,36 @@ func (a *app) onEvent(msg fed) tea.Cmd {
 	if msg.feed != a.feed {
 		return nil
 	}
-	if msg.event.Kind == hub.MessagePosted {
-		a.log.add(msg.event.Message)
-		if a.loading {
-			a.arrived = append(a.arrived, msg.event.Message)
+	stale := false
+	switch event := msg.event; event.Kind {
+	case hub.MessagePosted:
+		a.onMessage(event)
+	case hub.UserBanned:
+		if !a.account.Guest && event.UserID == a.account.UserID {
+			a.throwOut()
+			return nil
 		}
+	case hub.MessagesGone, hub.RoomsChanged:
+		stale = true
 	}
 	next := waitForEvent(a.feedCtx, a.feed)
-	if a.feed.Behind() {
+	if a.feed.Behind() || stale {
 		return tea.Batch(a.reload(), next)
 	}
 	return next
+}
+
+func (a *app) onMessage(event hub.Event) {
+	if event.RoomID != a.room.ID {
+		if event.UserID != a.account.UserID {
+			a.unread[event.RoomID]++
+		}
+		return
+	}
+	a.log.add(event.Message)
+	if a.loading {
+		a.arrived = append(a.arrived, event.Message)
+	}
 }
 
 func (a *app) reload() tea.Cmd {
@@ -100,8 +123,15 @@ func (a *app) reload() tea.Cmd {
 	a.loading, a.arrived = true, nil
 	feed, room := a.feed, a.room.ID
 	return func() tea.Msg {
-		page, err := a.chat.History(a.ctx, room, 0)
-		return historyLoaded{feed, page, err}
+		loaded := historyLoaded{feed: feed}
+		if _, loaded.err = a.chat.Login(a.ctx, a.id); loaded.err != nil {
+			return loaded
+		}
+		if loaded.rooms, loaded.err = a.chat.Rooms(a.ctx); loaded.err != nil {
+			return loaded
+		}
+		loaded.page, loaded.err = a.chat.History(a.ctx, room, 0)
+		return loaded
 	}
 }
 
@@ -110,12 +140,17 @@ func (a *app) onHistory(msg historyLoaded) tea.Cmd {
 		return nil
 	}
 	a.loading = false
+	if errors.Is(msg.err, chat.ErrBanned) {
+		a.throwOut()
+		return nil
+	}
 	if msg.err != nil {
 		a.notice = explain(msg.err)
 		feed := a.feed
 		return tea.Tick(retryAfter, func(time.Time) tea.Msg { return reloadNow{feed} })
 	}
 	a.loads++
+	a.rooms = msg.rooms
 	a.older = false
 	a.log.replace(append(msg.page, a.arrived...))
 	a.arrived = nil
@@ -193,24 +228,6 @@ func (a *app) submit() tea.Cmd {
 	})
 }
 
-func (a *app) command(cmd Command, typed string) tea.Cmd {
-	switch {
-	case cmd.Name == "help":
-		a.notice = userCommands
-		a.forget(typed)
-		return nil
-	case cmd.Name == "nick" && len(cmd.Args) == 1:
-		account := a.account
-		return a.start(func() finished {
-			renamed, err := a.chat.Rename(a.ctx, account, cmd.Args[0])
-			return finished{typed: typed, account: &renamed, notice: fmt.Sprintf("You are now %s.", renamed.Nickname), err: err}
-		})
-	default:
-		a.notice = unknownCommand
-		return nil
-	}
-}
-
 func (a *app) start(work func() finished) tea.Cmd {
 	a.busy, a.notice = true, ""
 	return func() tea.Msg { return work() }
@@ -269,7 +286,7 @@ func (a *app) status() string {
 }
 
 func (a *app) body() []string {
-	messages, rooms, online := a.log.visible(), a.roomLines(), []string{faint.Render("online")}
+	messages, rooms, online := a.log.visible(), a.roomLines(), a.onlineLines()
 	width := a.messageWidth()
 	separator := faint.Render(columnSeparator)
 	lines := make([]string, a.bodyHeight())
@@ -292,6 +309,10 @@ func (a *app) roomLines() []string {
 		marker := "  "
 		if room.ID == a.room.ID {
 			marker = "> "
+		}
+		if count := a.unread[room.ID]; count > 0 {
+			lines = append(lines, marker+fit(room.Name, roomNameWidth)+bold.Render(fmt.Sprintf("%2d", min(count, maxUnread))))
+			continue
 		}
 		lines = append(lines, marker+room.Name)
 	}

@@ -144,10 +144,10 @@ lower ID can be committed after a higher one.
 ### Data
 
 ```sql
-users    (id, fingerprint UNIQUE, nickname, role, banned_at, created_at, last_seen_at)
+users    (id, fingerprint UNIQUE, nickname, banned_at, created_at)
 rooms    (id, name UNIQUE, created_by, created_at)
 messages (id, room_id, user_id, body, created_at, deleted_at)
-presence (session_id, user_id, room_id, pod, heartbeat_at)
+presence (session_id, user_id, room_id, heartbeat_at)
 ```
 
 - Unique index on `lower(nickname)`; index `messages (room_id, id)`.

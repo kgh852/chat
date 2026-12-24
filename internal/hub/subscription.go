@@ -11,6 +11,9 @@ type Kind string
 
 const (
 	MessagePosted Kind = "message"
+	MessagesGone  Kind = "gone"
+	RoomsChanged  Kind = "rooms"
+	UserBanned    Kind = "banned"
 	Missed        Kind = "missed"
 )
 

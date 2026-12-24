@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +28,55 @@ type fakeChat struct {
 	sent     []string
 	rooms    []store.Room
 	history  []store.Message
+	online   []string
+	done     []string
+	left     chan struct{}
+}
+
+func (f *fakeChat) act(what string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.done = append(f.done, what)
+	return f.sendErr
+}
+
+func (f *fakeChat) CreateRoom(_ context.Context, _ chat.Account, name string) error {
+	return f.act("room " + name)
+}
+
+func (f *fakeChat) DeleteLast(_ context.Context, _ chat.Account, roomID int64, nickname string, count int) error {
+	return f.act(fmt.Sprintf("delete %d %s %d", roomID, nickname, count))
+}
+
+func (f *fakeChat) Ban(_ context.Context, _ chat.Account, nickname string) error {
+	return f.act("ban " + nickname)
+}
+
+func (f *fakeChat) Unban(_ context.Context, _ chat.Account, nickname string) error {
+	return f.act("unban " + nickname)
+}
+
+func (f *fakeChat) Beat(_ context.Context, a chat.Account, _ string, roomID int64) error {
+	return f.act(fmt.Sprintf("beat %s %d", a.Nickname, roomID))
+}
+
+func (f *fakeChat) Online(context.Context, int64) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.online, nil
+}
+
+func (f *fakeChat) Leave(context.Context, string) error {
+	if f.left != nil {
+		close(f.left)
+	}
+	return nil
+}
+
+func (f *fakeChat) did(what string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.done, what)
 }
 
 func (f *fakeChat) with(change func()) {
@@ -77,7 +128,9 @@ func (f *fakeChat) History(_ context.Context, _, beforeID int64) ([]store.Messag
 }
 
 func (f *fakeChat) Rooms(context.Context) ([]store.Room, error) {
-	return f.rooms, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.rooms), nil
 }
 
 type fakeFeed struct {
@@ -111,7 +164,7 @@ func message(id int64, nickname, body string) store.Message {
 
 func newDriver(t *testing.T, f *fakeChat) *driver {
 	t.Helper()
-	f.rooms = append(f.rooms, store.Room{ID: 1, Name: "lobby"})
+	f.rooms = append([]store.Room{{ID: 1, Name: "lobby"}}, f.rooms...)
 	feed := &fakeFeed{events: make(chan hub.Event, 1000)}
 	subscribe := func(int64) Feed { return feed }
 	d := &driver{t: t, chat: f, feed: feed, queue: make(chan tea.Msg, 1000)}

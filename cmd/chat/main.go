@@ -81,6 +81,7 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer) error
 	defer stopHub()
 	go func() { _ = events.Run(hubCtx) }()
 	service := chat.New(st, cfg.AdminFingerprints, time.Now, metrics)
+	go sweepHourly(hubCtx, service, cfg.MessageRetention)
 	screen := func(ctx context.Context, id sshd.Identity) tea.Model {
 		return ui.New(ctx, service, func(roomID int64) ui.Feed { return events.Subscribe(roomID) }, id)
 	}
@@ -117,6 +118,19 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer) error
 	}
 	slog.Info("stopped")
 	return nil
+}
+
+func sweepHourly(ctx context.Context, service *chat.Service, retention time.Duration) {
+	for {
+		if err := service.Sweep(ctx, retention); err != nil && ctx.Err() == nil {
+			slog.Error("sweep failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
+	}
 }
 
 func openStore(ctx context.Context, databaseURL string) (*store.Store, error) {

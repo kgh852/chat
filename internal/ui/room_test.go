@@ -230,7 +230,7 @@ func TestCursorSitsAfterKoreanText(t *testing.T) {
 func TestLeavingClosesTheFeed(t *testing.T) {
 	closed := make(chan struct{})
 	ctx, cancel := context.WithCancel(t.Context())
-	f := &fakeChat{account: chat.Account{UserID: 1, Nickname: "mina"}, rooms: []store.Room{{ID: 1, Name: "lobby"}}}
+	f := &fakeChat{account: chat.Account{UserID: 1, Nickname: "mina"}, rooms: []store.Room{{ID: 1, Name: "lobby"}}, left: make(chan struct{})}
 	subscribe := func(int64) Feed { return closingFeed{closed} }
 	d := &driver{t: t, chat: f, queue: make(chan tea.Msg, 10)}
 	d.model = New(ctx, f, subscribe, sshd.Identity{Fingerprint: "x"})
@@ -239,6 +239,7 @@ func TestLeavingClosesTheFeed(t *testing.T) {
 	d.until("room", func() bool { return d.shows("# lobby") })
 	cancel()
 	<-closed
+	<-f.left
 }
 
 type closingFeed struct{ closed chan struct{} }
