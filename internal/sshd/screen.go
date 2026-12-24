@@ -68,14 +68,16 @@ func dimension(value, unknown, limit int) int {
 }
 
 func (s *Server) runScreen(sess ssh.Session, id Identity) {
+	ctx, cancel := context.WithCancel(sess.Context())
+	defer cancel()
 	pty, _, _ := sess.Pty()
 	size := s.clamp(pty.Window)
 	options := append(wishtea.MakeOptions(sess),
-		tea.WithContext(sess.Context()),
+		tea.WithContext(ctx),
 		tea.WithoutSignalHandler(),
 		tea.WithWindowSize(size.Width, size.Height),
 	)
-	program := tea.NewProgram(s.screen(sess.Context(), id), options...)
+	program := tea.NewProgram(s.screen(ctx, id), options...)
 
 	finished := make(chan struct{})
 	defer close(finished)
