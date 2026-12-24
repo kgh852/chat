@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -302,7 +303,7 @@ func explain(err error) string {
 
 func (a *app) View() tea.View {
 	lines, cursor := a.draw()
-	v := tea.NewView(join(lines, a.width, a.height))
+	v := tea.NewView(strings.Join(lines[:min(len(lines), max(a.height, 0))], "\n"))
 	v.AltScreen = true
 	v.WindowTitle = "chat"
 	if cursor != nil {
@@ -315,14 +316,15 @@ func (a *app) View() tea.View {
 func (a *app) draw() ([]string, *tea.Cursor) {
 	switch a.stage {
 	case naming:
-		return a.drawWelcome()
+		lines, cursor := a.drawWelcome()
+		return cutAll(lines, a.width), cursor
 	case talking:
 		return a.drawRoom()
 	case banned:
-		return []string{"This key is banned.", "", "Press any key to leave."}, nil
+		return cutAll([]string{"This key is banned.", "", "Press any key to leave."}, a.width), nil
 	case failed:
-		return []string{"The server has a problem, press enter to try again."}, nil
+		return cutAll([]string{"The server has a problem, press enter to try again."}, a.width), nil
 	default:
-		return []string{"Connecting..."}, nil
+		return cutAll([]string{"Connecting..."}, a.width), nil
 	}
 }

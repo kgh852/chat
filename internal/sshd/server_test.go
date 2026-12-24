@@ -138,7 +138,7 @@ func TestTerminalSizeIsClamped(t *testing.T) {
 		for {
 			select {
 			case size := <-p.sizes:
-				if size.Width > 300 || size.Height > 100 {
+				if size.Width > 200 || size.Height > 60 {
 					t.Fatalf("%s: %+v", what, size)
 				}
 				if size.Width == width && size.Height == height {
@@ -149,7 +149,7 @@ func TestTerminalSizeIsClamped(t *testing.T) {
 			}
 		}
 	}
-	next("first size", 300, 100)
+	next("first size", 200, 60)
 	if err := term.WindowChange(24, 80); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestTerminalSizeIsClamped(t *testing.T) {
 	if err := term.WindowChange(huge, huge); err != nil {
 		t.Fatal(err)
 	}
-	next("huge change", 300, 100)
+	next("huge change", 200, 60)
 }
 
 func TestScreenPanicEndsOneSession(t *testing.T) {

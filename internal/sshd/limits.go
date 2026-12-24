@@ -27,14 +27,14 @@ type Limits struct {
 func DefaultLimits() Limits {
 	return Limits{
 		SessionsPerIP:             5,
-		SessionsPerPod:            200,
+		SessionsPerPod:            100,
 		ConnectionsPerIPPerMinute: 20,
 		HandshakeTimeout:          60 * time.Second,
 		UnusedTimeout:             15 * time.Second,
 		KeepaliveEvery:            30 * time.Second,
 		KeepaliveReply:            15 * time.Second,
-		MaxColumns:                300,
-		MaxRows:                   100,
+		MaxColumns:                200,
+		MaxRows:                   60,
 	}
 }
 
