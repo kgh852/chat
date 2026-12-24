@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,9 +60,32 @@ func startPod(t *testing.T, databaseURL string) (addr string, stop func() error)
 	return "127.0.0.1:" + env["CHAT_SSH_PORT"], stop
 }
 
+type display struct {
+	mu       sync.Mutex
+	emulator *cvt.Emulator
+}
+
+func newDisplay(columns, rows int) *display {
+	d := &display{emulator: cvt.NewEmulator(columns, rows)}
+	go func() { _, _ = io.Copy(io.Discard, d.emulator) }()
+	return d
+}
+
+func (d *display) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.emulator.Write(p)
+}
+
+func (d *display) String() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.emulator.String()
+}
+
 type person struct {
 	t      *testing.T
-	screen *cvt.SafeEmulator
+	screen *display
 	in     io.Writer
 	ended  chan struct{}
 }
@@ -93,12 +117,11 @@ func connect(t *testing.T, addr, login string) *person {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &person{t: t, screen: cvt.NewSafeEmulator(100, 24), ended: make(chan struct{})}
+	p := &person{t: t, screen: newDisplay(100, 24), ended: make(chan struct{})}
 	session.Stdout = p.screen
 	if p.in, err = session.StdinPipe(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { _, _ = io.Copy(io.Discard, p.screen) }()
 	if err := session.RequestPty("xterm-256color", 24, 100, gossh.TerminalModes{}); err != nil {
 		t.Fatal(err)
 	}
