@@ -58,18 +58,30 @@ func (s *Store) InsertMessage(ctx context.Context, roomID, userID int64, key, bo
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var id *int64
 		var at *time.Time
-		err := tx.QueryRow(ctx, `WITH author AS (SELECT id, nickname FROM users WHERE id = $2 AND banned_at IS NULL),
-			added AS (INSERT INTO messages (room_id, user_id, body, send_key) SELECT $1, id, $3, nullif($4, '') FROM author
+		var member, alone bool
+		err := tx.QueryRow(ctx, `WITH author AS (
+				SELECT u.id, u.nickname, me.user_id IS NOT NULL AND r.id IS NOT NULL AS member,
+					r.direct_a IS NOT NULL AND (SELECT count(*) FROM members WHERE room_id = r.id) < 2 AS alone
+				FROM users u
+				LEFT JOIN rooms r ON r.id = $1 AND r.deleted_at IS NULL
+				LEFT JOIN members me ON me.room_id = r.id AND me.user_id = u.id
+				WHERE u.id = $2 AND u.banned_at IS NULL),
+			added AS (INSERT INTO messages (room_id, user_id, body, send_key)
+				SELECT $1, id, $3, nullif($4, '') FROM author WHERE member AND NOT alone
 				ON CONFLICT (user_id, send_key) DO NOTHING RETURNING id, created_at)
-			SELECT added.id, added.created_at, author.nickname FROM author LEFT JOIN added ON true`,
-			roomID, userID, body, key).Scan(&id, &at, &m.Nickname)
+			SELECT added.id, added.created_at, author.nickname, member, alone FROM author LEFT JOIN added ON true`,
+			roomID, userID, body, key).Scan(&id, &at, &m.Nickname, &member, &alone)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
-		}
-		if id == nil {
+		case !member:
+			return ErrNotMember
+		case alone:
+			return ErrAlone
+		case id == nil:
 			return ErrAlreadySent
 		}
 		m.ID, m.At = *id, *at
@@ -92,11 +104,24 @@ func (s *Store) Message(ctx context.Context, id int64) (Message, error) {
 	return found[0], nil
 }
 
-func (s *Store) MessagesBefore(ctx context.Context, roomID, beforeID int64, limit int) ([]Message, error) {
+func (s *Store) MessagesBefore(ctx context.Context, userID, roomID, beforeID int64, limit int) ([]Message, error) {
 	page, err := s.messages(ctx,
-		messageQuery+"m.room_id = $1 AND ($2 = 0 OR m.id < $2) ORDER BY m.id DESC LIMIT $3", roomID, beforeID, limit)
+		messageQuery+`m.room_id = $1 AND ($2 = 0 OR m.id < $2) AND EXISTS (SELECT FROM members me JOIN rooms r ON r.id = me.room_id
+			WHERE me.room_id = $1 AND me.user_id = $4 AND r.deleted_at IS NULL) ORDER BY m.id DESC LIMIT $3`, roomID, beforeID, limit, userID)
 	slices.Reverse(page)
 	return page, err
+}
+
+func (s *Store) Members(ctx context.Context, roomID int64) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, "SELECT user_id FROM members WHERE room_id = $1", roomID)
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	return members, nil
 }
 
 func (s *Store) messages(ctx context.Context, query string, args ...any) ([]Message, error) {

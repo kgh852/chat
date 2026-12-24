@@ -146,6 +146,11 @@ Startup waits up to 30 s for Postgres and applies migrations under a lock. On `S
 `/readyz` fails, new connections are still accepted for `CHAT_SHUTDOWN_DRAIN_DELAY`, users see a
 restart notice, and sessions get 10 s to end. Every deploy disconnects everyone.
 
+Going from v0.1.2 or older to v0.1.3 keeps every message. People who wrote in a room become its
+members, and whoever made it owns it; `lobby` goes to its first writer. The owner gets a code with
+`/invite`. Rooms nobody wrote in are deleted. While old pods are still running during that one
+rollout, their users can still read every room.
+
 If Postgres goes away while running, open sessions stay and show an error on send; new
 connections stop because `/readyz` fails.
 

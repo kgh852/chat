@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,8 +51,8 @@ func (h *Hub) Ready() <-chan struct{} {
 	return h.ready
 }
 
-func (h *Hub) Subscribe(roomID int64) *Subscription {
-	s := newSubscription(roomID, h.remove)
+func (h *Hub) Subscribe(userID, roomID int64) *Subscription {
+	s := newSubscription(userID, roomID, h.remove)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.subscriptions[s] = struct{}{}
@@ -159,30 +160,48 @@ func (h *Hub) dispatch(ctx context.Context, payload string) {
 	case store.NoticeGone:
 		h.send(inRoom(n.Room), Event{Kind: MessagesGone, RoomID: n.Room})
 	case store.NoticeRooms:
-		h.broadcast(Event{Kind: RoomsChanged})
+		h.send(func(s *Subscription) bool { return s.userID == n.User }, Event{Kind: RoomsChanged})
 	case store.NoticeBanned:
 		h.broadcast(Event{Kind: UserBanned, UserID: n.User})
 	}
 }
 
 func (h *Hub) deliverMessage(ctx context.Context, n store.Notice) {
-	here := inRoom(n.Room)
-	h.send(func(s *Subscription) bool { return !here(s) }, Event{Kind: MessagePosted, RoomID: n.Room, UserID: n.User})
-	if !h.any(here) {
+	if !h.any(everyone) {
 		return
 	}
 	reading, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
+	members, err := h.store.Members(reading, n.Room)
+	if err != nil {
+		h.miss()
+		return
+	}
+	member := func(s *Subscription) bool { return slices.Contains(members, s.userID) }
+	here := func(s *Subscription) bool { return s.roomID == n.Room && member(s) }
+	h.send(func(s *Subscription) bool { return s.roomID != n.Room && member(s) },
+		Event{Kind: MessagePosted, RoomID: n.Room, UserID: n.User})
+	if !h.any(here) {
+		return
+	}
 	m, err := h.store.Message(reading, n.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return
 	}
 	if err != nil {
-		h.metrics.DependencyErrors.WithLabelValues("postgres").Inc()
-		h.send(here, Event{Kind: Missed})
+		h.miss()
 		return
 	}
 	h.send(here, Event{Kind: MessagePosted, RoomID: n.Room, UserID: n.User, Message: m})
+}
+
+func (h *Hub) miss() {
+	h.metrics.DependencyErrors.WithLabelValues("postgres").Inc()
+	h.broadcast(Event{Kind: Missed})
+}
+
+func everyone(*Subscription) bool {
+	return true
 }
 
 func inRoom(roomID int64) func(*Subscription) bool {
@@ -201,7 +220,7 @@ func (h *Hub) any(match func(*Subscription) bool) bool {
 }
 
 func (h *Hub) broadcast(e Event) {
-	h.send(func(*Subscription) bool { return true }, e)
+	h.send(everyone, e)
 }
 
 func (h *Hub) send(match func(*Subscription) bool, e Event) {

@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -44,7 +43,7 @@ func (s *Service) send(ctx context.Context, a Account, roomID int64, key, body s
 	if text.Blank(body) {
 		return ErrEmpty
 	}
-	refund, ok := s.sending.take(strconv.FormatInt(a.UserID, 10))
+	refund, ok := s.sending.take(a.key())
 	if !ok {
 		return ErrTooFast
 	}
@@ -63,16 +62,9 @@ func (s *Service) send(ctx context.Context, a Account, roomID int64, key, body s
 	return s.observe(err)
 }
 
-func (s *Service) History(ctx context.Context, roomID, beforeID int64) ([]store.Message, error) {
+func (s *Service) History(ctx context.Context, a Account, roomID, beforeID int64) ([]store.Message, error) {
 	ctx, cancel := limited(ctx)
 	defer cancel()
-	page, err := s.store.MessagesBefore(ctx, roomID, beforeID, historyPage)
+	page, err := s.store.MessagesBefore(ctx, a.UserID, roomID, beforeID, historyPage)
 	return page, s.observe(err)
-}
-
-func (s *Service) Rooms(ctx context.Context) ([]store.Room, error) {
-	ctx, cancel := limited(ctx)
-	defer cancel()
-	rooms, err := s.store.Rooms(ctx)
-	return rooms, s.observe(err)
 }

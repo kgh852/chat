@@ -27,14 +27,15 @@ type Event struct {
 const bufferSize = 64
 
 type Subscription struct {
+	userID int64
 	roomID int64
 	events chan Event
 	behind atomic.Bool
 	leave  func()
 }
 
-func newSubscription(roomID int64, leave func(*Subscription)) *Subscription {
-	s := &Subscription{roomID: roomID, events: make(chan Event, bufferSize)}
+func newSubscription(userID, roomID int64, leave func(*Subscription)) *Subscription {
+	s := &Subscription{userID: userID, roomID: roomID, events: make(chan Event, bufferSize)}
 	s.leave = sync.OnceFunc(func() { leave(s) })
 	return s
 }

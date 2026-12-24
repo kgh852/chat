@@ -50,3 +50,17 @@ func (a *app) drawWelcome() ([]string, *tea.Cursor) {
 	}
 	return lines, cursor
 }
+
+func (a *app) drawKeyless() []string {
+	return cutAll([]string{
+		bold.Render("Terminal chat"),
+		"",
+		"You need an SSH key to come in. Make one on your computer:",
+		"",
+		"    ssh-keygen -t ed25519",
+		"",
+		"Then run the same ssh command again.",
+		"",
+		faint.Render("enter leave"),
+	}, a.width)
+}

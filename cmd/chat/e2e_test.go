@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -165,25 +166,62 @@ func (p *person) types(text string) {
 	}
 }
 
-func (p *person) joins(name string) {
+func (p *person) registers(name string) {
 	p.t.Helper()
 	p.sees("Pick a nickname: "+name, 5*time.Second)
 	p.types("\r")
-	p.sees("# lobby", 5*time.Second)
+	p.sees("make a room", 5*time.Second)
+}
+
+var codePattern = regexp.MustCompile(`Invite code: (\w{4}-\w{4}-\w{2})`)
+
+func (p *person) makesRoom(name string) (code string) {
+	p.t.Helper()
+	p.types("n")
+	p.sees("Room name:", 2*time.Second)
+	p.types(name + "\r")
+	p.sees("# "+name, 2*time.Second)
+	p.sees("Invite code: ", 2*time.Second)
+	return codePattern.FindStringSubmatch(p.screen.String())[1]
+}
+
+func (p *person) joinsRoom(name, code string) {
+	p.t.Helper()
+	p.types("j")
+	p.sees("Invite code:", 2*time.Second)
+	p.types(code + "\r")
+	p.sees("# "+name, 2*time.Second)
+}
+
+func (p *person) loses(text string, within time.Duration) {
+	p.t.Helper()
+	deadline := time.Now().Add(within)
+	for strings.Contains(p.screen.String(), text) {
+		if time.Now().After(deadline) {
+			p.t.Fatalf("still shows %q:\n%s", text, p.screen.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestTwoPeopleTalk(t *testing.T) {
 	db := storetest.New(t)
 	first, stopFirst := startPod(t, db.URL)
 	second, _ := startPod(t, db.URL)
-	mina, jun := connect(t, first, "mina"), connect(t, second, "jun")
-	mina.joins("mina")
-	jun.joins("jun")
+	mina, jun, stranger := connect(t, first, "mina"), connect(t, second, "jun"), connect(t, second, "stranger")
+	mina.registers("mina")
+	jun.registers("jun")
+	stranger.registers("stranger")
+	code := mina.makesRoom("우리 방")
+	jun.joinsRoom("우리 방", code)
 
 	mina.types("안녕\r")
 	jun.sees("mina 안녕", 2*time.Second)
 	jun.types("반가워\r")
 	mina.sees("jun 반가워", 2*time.Second)
+	if strings.Contains(stranger.screen.String(), "우리 방") {
+		t.Errorf("a stranger sees the room:\n%s", stranger.screen.String())
+	}
 
 	if err := stopFirst(); err != nil {
 		t.Errorf("stop: %v", err)
@@ -194,6 +232,43 @@ func TestTwoPeopleTalk(t *testing.T) {
 	jun.sees("jun still here", 2*time.Second)
 }
 
+func TestDirectChatAcrossPods(t *testing.T) {
+	db := storetest.New(t)
+	first, _ := startPod(t, db.URL)
+	second, _ := startPod(t, db.URL)
+	mina, jun := connect(t, first, "mina"), connect(t, second, "jun")
+	mina.registers("mina")
+	jun.registers("jun")
+	jun.joinsRoom("dev", mina.makesRoom("dev"))
+
+	mina.types("/dm jun\r")
+	mina.sees("@ jun", 2*time.Second)
+	mina.types("비밀이야\r")
+	mina.sees("mina 비밀이야", 2*time.Second)
+	jun.sees("  mina        1", 2*time.Second)
+	jun.types("\t")
+	jun.sees("@ mina", 2*time.Second)
+	jun.sees("mina 비밀이야", 2*time.Second)
+}
+
+func TestKickedPersonIsOutAtOnce(t *testing.T) {
+	db := storetest.New(t)
+	first, _ := startPod(t, db.URL)
+	second, _ := startPod(t, db.URL)
+	mina, jun := connect(t, first, "mina"), connect(t, second, "jun")
+	mina.registers("mina")
+	jun.registers("jun")
+	code := mina.makesRoom("dev")
+	jun.joinsRoom("dev", code)
+	mina.types("/kick jun\r")
+	mina.sees("Removed. New invite code:", 2*time.Second)
+	jun.sees("You are no longer in that room.", 2*time.Second)
+	jun.types("j")
+	jun.sees("Invite code:", 2*time.Second)
+	jun.types(code + "\r")
+	jun.sees("No room has that code.", 2*time.Second)
+}
+
 func TestBanEndsSessionsEverywhere(t *testing.T) {
 	db := storetest.New(t)
 	boss, bad := newKey(t), newKey(t)
@@ -201,24 +276,20 @@ func TestBanEndsSessionsEverywhere(t *testing.T) {
 	first, _ := startPod(t, db.URL, admin)
 	second, _ := startPod(t, db.URL, admin)
 	chief := connectWith(t, first, "boss", boss)
-	chief.joins("boss")
+	chief.registers("boss")
 	here := connectWith(t, first, "jun", bad)
-	here.joins("jun")
+	here.registers("jun")
 	there := connectWith(t, second, "jun", bad)
-	there.sees("# lobby", 5*time.Second)
+	there.sees("make a room", 5*time.Second)
+	here.joinsRoom("dev", chief.makesRoom("dev"))
 	here.types("spam\r")
 	chief.sees("jun spam", 2*time.Second)
 
 	chief.types("/delete jun\r")
 	chief.sees("Done.", 2*time.Second)
+	chief.loses("jun spam", 2*time.Second)
 	chief.types("/ban jun\r")
 	here.sees("This key is banned.", 2*time.Second)
 	there.sees("This key is banned.", 2*time.Second)
-	if strings.Contains(chief.screen.String(), "jun spam") {
-		t.Error("deleted message still shown")
-	}
 	connectWith(t, second, "jun", bad).sees("This key is banned.", 5*time.Second)
-
-	chief.types("/room dev\r")
-	chief.sees("  dev", 2*time.Second)
 }

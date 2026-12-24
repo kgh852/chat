@@ -15,6 +15,10 @@ const (
 	accountWindow      = time.Hour
 	renamesPerUser     = 1
 	renameWindow       = time.Hour
+	codeTries          = 10
+	codeWindow         = 10 * time.Minute
+	roomsMade          = 20
+	roomWindow         = time.Hour
 )
 
 var ErrReadOnly = errors.New("guests can only read")
@@ -26,6 +30,8 @@ type Service struct {
 	newAccounts *rateLimit
 	sending     *rateLimit
 	renames     *rateLimit
+	codes       *rateLimit
+	making      *rateLimit
 }
 
 func New(st *store.Store, admins []string, now func() time.Time, m *ops.Metrics) *Service {
@@ -36,6 +42,8 @@ func New(st *store.Store, admins []string, now func() time.Time, m *ops.Metrics)
 		newAccounts: newRateLimit(accountsPerAddress, accountWindow, now),
 		sending:     newRateLimit(messagesInRow, messagesWindow, now),
 		renames:     newRateLimit(renamesPerUser, renameWindow, now),
+		codes:       newRateLimit(codeTries, codeWindow, now),
+		making:      newRateLimit(roomsMade, roomWindow, now),
 	}
 	for _, fingerprint := range admins {
 		s.admins[fingerprint] = true
@@ -48,7 +56,10 @@ func limited(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (s *Service) observe(err error) error {
-	for _, expected := range []error{nil, store.ErrNotFound, store.ErrNicknameTaken, store.ErrRoomExists, context.Canceled} {
+	for _, expected := range []error{
+		nil, context.Canceled, store.ErrNotFound, store.ErrNicknameTaken, store.ErrNotMember, store.ErrNotOwner, store.ErrAlone,
+		store.ErrBadCode, store.ErrRoomFull, store.ErrTooManyRooms, store.ErrTooManyDirects,
+	} {
 		if errors.Is(err, expected) {
 			return err
 		}

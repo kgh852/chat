@@ -56,7 +56,7 @@ func TestHelpCommand(t *testing.T) {
 	d.typeText("/help")
 	d.press(tea.KeyEnter)
 	d.until("help", func() bool { return d.shows("/nick name") })
-	if d.shows("/ban") {
+	if d.shows("/ban nick") {
 		t.Error("admin commands shown to a user")
 	}
 }

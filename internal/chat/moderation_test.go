@@ -12,13 +12,11 @@ import (
 
 func TestOnlyAdminModerates(t *testing.T) {
 	f := setup(t)
-	mina := f.join(t, 1, "mina")
+	mina := f.resident(t, 1, "mina")
 	for _, who := range []chat.Account{mina, {Guest: true}} {
 		for name, err := range map[string]error{
-			"room":   f.CreateRoom(t.Context(), who, "dev"),
-			"delete": f.DeleteLast(t.Context(), who, 1, "mina", 1),
-			"ban":    f.Ban(t.Context(), who, "mina"),
-			"unban":  f.Unban(t.Context(), who, "mina"),
+			"ban":   f.Ban(t.Context(), who, "mina"),
+			"unban": f.Unban(t.Context(), who, "mina"),
 		} {
 			if !errors.Is(err, chat.ErrNotAdmin) {
 				t.Errorf("%s: %v", name, err)
@@ -27,9 +25,9 @@ func TestOnlyAdminModerates(t *testing.T) {
 	}
 }
 
-func bodies(t *testing.T, f fixture) []string {
+func bodies(t *testing.T, f fixture, reader chat.Account) []string {
 	t.Helper()
-	page, err := f.History(t.Context(), 1, 0)
+	page, err := f.History(t.Context(), reader, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +40,7 @@ func bodies(t *testing.T, f fixture) []string {
 
 func TestDeleteLast(t *testing.T) {
 	f := setup(t, person(1).Fingerprint)
-	boss, mina, jun := f.join(t, 1, "boss"), f.join(t, 2, "mina"), f.join(t, 3, "jun")
+	boss, mina, jun := f.resident(t, 1, "boss"), f.resident(t, 2, "mina"), f.resident(t, 3, "jun")
 	say := func(a chat.Account, body string, times int) {
 		for range times {
 			if _, err := f.store.InsertMessage(t.Context(), 1, a.UserID, "", body); err != nil {
@@ -55,13 +53,13 @@ func TestDeleteLast(t *testing.T) {
 	if err := f.DeleteLast(t.Context(), boss, 1, "MINA", 0); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(bodies(t, f)); n != 60 {
+	if n := len(bodies(t, f, boss)); n != 60 {
 		t.Errorf("%d left after deleting one", n)
 	}
 	if err := f.DeleteLast(t.Context(), boss, 1, "mina", 999); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(bodies(t, f)); n != 10 {
+	if n := len(bodies(t, f, boss)); n != 10 {
 		t.Errorf("%d left after deleting fifty", n)
 	}
 	if err := f.DeleteLast(t.Context(), boss, 1, "nobody", 1); !errors.Is(err, store.ErrNotFound) {
@@ -80,8 +78,8 @@ func TestDeleteLast(t *testing.T) {
 
 func TestBan(t *testing.T) {
 	f := setup(t, person(1).Fingerprint)
-	boss := f.join(t, 1, "boss")
-	f.join(t, 2, "mina")
+	boss := f.resident(t, 1, "boss")
+	f.resident(t, 2, "mina")
 	if err := f.Ban(t.Context(), boss, "Mina"); err != nil {
 		t.Fatal(err)
 	}
@@ -102,29 +100,9 @@ func TestBan(t *testing.T) {
 	}
 }
 
-func TestRoomName(t *testing.T) {
-	f := setup(t, person(1).Fingerprint)
-	boss := f.join(t, 1, "boss")
-	for _, name := range []string{"a", "Dev", "a b", "방", "aaaaaaaaaaaaaaaaaaaaa", ""} {
-		if err := f.CreateRoom(t.Context(), boss, name); !errors.Is(err, chat.ErrRoomName) {
-			t.Errorf("%q: %v", name, err)
-		}
-	}
-	if err := f.CreateRoom(t.Context(), boss, "dev-1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.CreateRoom(t.Context(), boss, "dev-1"); !errors.Is(err, store.ErrRoomExists) {
-		t.Errorf("duplicate: %v", err)
-	}
-	rooms, err := f.Rooms(t.Context())
-	if err != nil || len(rooms) != 2 || rooms[1].Name != "dev-1" {
-		t.Errorf("rooms = %+v, %v", rooms, err)
-	}
-}
-
 func TestRenamingDoesNotDodgeModeration(t *testing.T) {
 	f := setup(t, person(1).Fingerprint)
-	admin, spammer := f.join(t, 1, "admin"), f.join(t, 2, "spammer")
+	admin, spammer := f.resident(t, 1, "admin"), f.resident(t, 2, "spammer")
 	if err := f.Send(t.Context(), spammer, 1, "", "junk"); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +112,7 @@ func TestRenamingDoesNotDodgeModeration(t *testing.T) {
 	if err := f.DeleteLast(t.Context(), admin, 1, "Spammer", 1); err != nil {
 		t.Errorf("delete by the old name: %v", err)
 	}
-	if left := bodies(t, f); len(left) != 0 {
+	if left := bodies(t, f, admin); len(left) != 0 {
 		t.Errorf("left %q", left)
 	}
 	if err := f.Ban(t.Context(), admin, "spammer"); err != nil {

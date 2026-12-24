@@ -30,7 +30,7 @@ func TestNewKeyPicksNickname(t *testing.T) {
 	}
 	d.typeText("2")
 	d.press(tea.KeyEnter)
-	d.until("room", func() bool { return d.shows("# lobby") })
+	d.until("room", func() bool { return d.shows("make a room") })
 }
 
 func TestNicknameErrorsAreExplained(t *testing.T) {
@@ -66,7 +66,7 @@ func TestLoginCanBeRetried(t *testing.T) {
 	d.until("error", func() bool { return d.shows("press enter to try again") })
 	f.with(func() { f.loginErr = nil })
 	d.press(tea.KeyEnter)
-	d.until("room", func() bool { return d.shows("# lobby") })
+	d.until("room", func() bool { return d.shows("make a room") })
 }
 
 func TestCtrlCLeavesEveryScreen(t *testing.T) {
@@ -96,7 +96,7 @@ func TestEnterTwiceEntersOnce(t *testing.T) {
 	d.press(tea.KeyEnter)
 	d.settle()
 	close(slow.release)
-	d.until("room", func() bool { return d.shows("# lobby") })
+	d.until("room", func() bool { return d.shows("make a room") })
 	d.settle()
 	if n := slow.registered.Load(); n != 1 {
 		t.Errorf("registered %d times", n)
@@ -110,13 +110,26 @@ type slowRooms struct {
 	registered atomic.Int64
 }
 
-func (s *slowRooms) Rooms(ctx context.Context) ([]store.Room, error) {
+func (s *slowRooms) Rooms(ctx context.Context, a chat.Account) ([]store.Room, error) {
 	s.asked.Add(1)
 	<-s.release
-	return s.fakeChat.Rooms(ctx)
+	return s.fakeChat.Rooms(ctx, a)
 }
 
 func (s *slowRooms) Register(ctx context.Context, id sshd.Identity, nickname string) (chat.Account, error) {
 	s.registered.Add(1)
 	return s.fakeChat.Register(ctx, id, nickname)
+}
+
+func TestWithoutAKeyOnlyInstructions(t *testing.T) {
+	f := &fakeChat{account: chat.Account{Guest: true}}
+	d := newDriver(t, f)
+	d.until("instructions", func() bool { return d.shows("ssh-keygen -t ed25519") })
+	d.typeText("nzz")
+	d.settle()
+	if d.shows("lobby") || d.shows("zz") || len(f.done) != 0 {
+		t.Errorf("a guest got in, did %q:\n%s", f.done, d.screen())
+	}
+	d.press(tea.KeyEnter)
+	d.until("left", func() bool { return d.exited })
 }
