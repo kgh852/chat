@@ -9,8 +9,7 @@ This file is the only project instruction. Ignore `../CLAUDE.md`; it belongs to 
 github.com/kgh852/link is a reference, not a template. Take an idea from it only when this
 app needs it, and never copy its CI, Dockerfile or packages over as they are.
 
-Status: planned, no code yet. Design: [docs/design.md](docs/design.md). Plan:
-[docs/superpowers/plans/2026-12-24-chat-v1.md](docs/superpowers/plans/2026-12-24-chat-v1.md).
+Status: built, not deployed. Design: [docs/design.md](docs/design.md). Decisions: docs/adr/.
 
 This will face the public internet. Defaults are production values; anything relaxed for
 local use must be opt-in and impossible to enable by accident.
@@ -20,13 +19,21 @@ local use must be opt-in and impossible to enable by accident.
 - Answer in Korean (해요체). Conclusion first, then the reasons.
 - Files in this repo, commits and PRs are in English.
 
-## Planned layout
+## Commands
+
+    cp .env.example .env && go run ./cmd/chat keygen >> .env
+    docker compose up --build        # ssh -p 2222 localhost, ops on 127.0.0.1:19090
+    go test ./...                    # needs CHAT_TEST_DATABASE_URL, skips without it
+
+Compose Postgres for tests: `postgres://chat:chat@127.0.0.1:15432/chat?sslmode=disable`
+
+## Layout
 
 - cmd/chat: wiring only.
 - internal/<pkg>: one concern per package. The UI calls the chat service, never the store.
 - migrations/: goose SQL, embedded. Never edit an applied migration; add a new one.
   Old and new pods share the schema during a rollout: expand first, contract a release later.
-- docs/: how it works and how to run it. docs/adr/ holds decisions once they are approved.
+- docs/: how it works and how to run it. docs/adr/ holds decisions.
 
 ## Rules
 
@@ -53,6 +60,8 @@ local use must be opt-in and impossible to enable by accident.
 
 - `feat|fix|chore: summary`, no scope, `!` for breaking.
 - Author kgh852 <162582453+kgh852@users.noreply.github.com>. No Co-Authored-By trailers.
+- Merge each PR as soon as its checks pass, before starting the next. Do not stack PRs:
+  squash merging makes the next one conflict.
 - One topic per PR. Body: Problem / Cause / Fix / Verification.
 - Release: push tag vX.Y.Z on main. lab Image Updater follows the semver image tag.
 
@@ -69,3 +78,10 @@ Non-obvious findings. Add one line when something surprises you; delete it when 
 - One SSH connection can open many sessions. Limit sessions, not only connections.
 - `*.rlarngus.club` names resolve to Cloudflare's proxy, which does not carry SSH.
   `chat` needs its own DNS-only record.
+- Every Bubble Tea program installs its own SIGTERM handler. Without `WithoutSignalHandler` all
+  sessions quit at once on a deploy, before the drain and without the notice.
+- bubbles textinput binds ctrl+v to the clipboard of the machine it runs on, here the server.
+- Bubble Tea keeps two screen buffers per session: about 1.3 MiB at 120x40, growing with the
+  terminal. Terminal size and sessions per pod decide the memory limit.
+- `-race` needs cgo. On Windows run it in a Linux container; CI always runs it.
+- Without CHAT_TEST_DATABASE_URL the database tests skip and still print `ok`.

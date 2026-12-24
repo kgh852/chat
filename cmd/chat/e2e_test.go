@@ -16,6 +16,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/kgh852/chat/internal/config"
+	"github.com/kgh852/chat/internal/sshd"
 	"github.com/kgh852/chat/internal/store/storetest"
 )
 
@@ -46,7 +47,9 @@ func startPod(t *testing.T, databaseURL string, admins ...string) (addr string, 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
-	go func() { result <- run(ctx, nil, func(name string) string { return env[name] }, io.Discard) }()
+	go func() {
+		result <- run(ctx, nil, func(name string) string { return env[name] }, io.Discard, sshd.DefaultLimits())
+	}()
 	stop = func() error {
 		cancel()
 		select {

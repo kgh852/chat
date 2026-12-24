@@ -26,11 +26,18 @@ var (
 )
 
 func fit(line string, width int) string {
-	line = cut(line, width)
-	return line + strings.Repeat(" ", max(width-ansi.StringWidth(line), 0))
+	used := ansi.StringWidth(line)
+	if used > width {
+		line = cut(line, width)
+		used = ansi.StringWidth(line)
+	}
+	return line + strings.Repeat(" ", max(width-used, 0))
 }
 
 func cut(line string, width int) string {
+	if len(line) <= width {
+		return line
+	}
 	return ansi.Truncate(line, max(width, 0), "")
 }
 
@@ -47,6 +54,13 @@ func messageLines(m store.Message, width int) []string {
 		if i > 0 {
 			lines[i] = continuation + strings.TrimLeft(lines[i], " ")
 		}
+		lines[i] = cut(lines[i], width)
+	}
+	return lines
+}
+
+func cutAll(lines []string, width int) []string {
+	for i := range lines {
 		lines[i] = cut(lines[i], width)
 	}
 	return lines

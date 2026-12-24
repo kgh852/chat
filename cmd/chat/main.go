@@ -34,7 +34,7 @@ var version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Getenv, os.Stdout)
+	err := run(ctx, os.Args[1:], os.Getenv, os.Stdout, sshd.DefaultLimits())
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -42,10 +42,10 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
+func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer, limits sshd.Limits) error {
 	switch {
 	case len(args) == 0 || args[0] == "serve":
-		return serve(ctx, getenv, out)
+		return serve(ctx, getenv, out, limits)
 	case args[0] == "keygen":
 		return keygen(out)
 	default:
@@ -62,7 +62,7 @@ func keygen(out io.Writer) error {
 	return err
 }
 
-func serve(ctx context.Context, getenv func(string) string, out io.Writer) error {
+func serve(ctx context.Context, getenv func(string) string, out io.Writer, limits sshd.Limits) error {
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return fmt.Errorf("configuration:\n%w", err)
@@ -85,7 +85,7 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer) error
 	screen := func(ctx context.Context, id sshd.Identity) tea.Model {
 		return ui.New(ctx, service, func(roomID int64) ui.Feed { return events.Subscribe(roomID) }, id)
 	}
-	sshServer, err := sshd.New(cfg.HostKeyPEM, sshd.DefaultLimits(), screen, metrics)
+	sshServer, err := sshd.New(cfg.HostKeyPEM, limits, screen, metrics)
 	if err != nil {
 		return err
 	}

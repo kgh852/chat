@@ -50,12 +50,3 @@ func (a *app) drawWelcome() ([]string, *tea.Cursor) {
 	}
 	return lines, cursor
 }
-
-func join(lines []string, width, height int) string {
-	lines = lines[:min(len(lines), max(height, 0))]
-	cutLines := make([]string, len(lines))
-	for i, line := range lines {
-		cutLines[i] = cut(line, width)
-	}
-	return strings.Join(cutLines, "\n")
-}

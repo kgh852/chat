@@ -169,7 +169,7 @@ presence (session_id, user_id, room_id, heartbeat_at)
 - **Session type**: requires a PTY. Exec, SFTP and forwarding requests are refused.
 - **Dead connections**: a keepalive every 30 s must be answered within 15 s, or the connection
   is closed.
-- **Terminal size**: comes from the client and can be any 32-bit number. Clamped to 300x100 so
+- **Terminal size**: comes from the client and can be any 32-bit number. Clamped to 200x60 so
   one client cannot make the pod allocate gigabytes.
 - **PTY**: emulated by the library. No real `/dev/pts` device is opened.
 
@@ -187,7 +187,7 @@ presence (session_id, user_id, room_id, heartbeat_at)
 | Input that never completes a key or a paste | 128 KiB, then the session ends |
 | Requests on a session | 1 KiB each, 8 color variables, anything unknown refused |
 | New accounts per IP | 3 per hour |
-| Sessions per pod | 200 |
+| Sessions per pod | 70, set by [measured memory](run.md#load) |
 | Time to finish the handshake | 60 s, so a first visitor can answer the host key question |
 | Messages per user | 5 per 5 s |
 | Message length | 500 characters |

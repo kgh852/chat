@@ -266,14 +266,14 @@ func (a *app) forget(typed string) {
 func (a *app) drawRoom() ([]string, *tea.Cursor) {
 	var lines []string
 	if a.height >= fullChromeFrom {
-		lines = append(lines, a.title(), rule(a.width))
+		lines = append(lines, cut(a.title(), a.width), rule(a.width))
 	}
 	lines = append(lines, a.body()...)
 	if a.height >= fullChromeFrom {
 		lines = append(lines, rule(a.width))
 	}
 	inputRow := len(lines)
-	lines = append(lines, a.inputLine(), a.status())
+	lines = append(lines, cut(a.inputLine(), a.width), cut(a.status(), a.width))
 	cursor := a.input.Cursor()
 	if a.account.Guest || cursor == nil {
 		return lines, nil
