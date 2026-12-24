@@ -277,6 +277,21 @@ same conditions as the second criteria, two runs each, all must pass.
 Measured on a desktop PC, not on the k3s node. Delivery times there will differ; memory should
 be close.
 
+### Private rooms, v0.1.3: passed
+
+2026-12-24, same PC and criteria, all 70 sessions in one room. That is more than the 50 members a
+real room can have. 8000 deliveries observed per run, none lost:
+
+| Run | Terminal | p50 | p99 | Peak RSS |
+|---|---|---|---|---|
+| 1 | 120x40 | 24 ms | 82 ms | 172 MiB |
+| 2 | 200x60 | 40 ms | 181 ms | 376 MiB |
+| 3 | 120x40 | 23 ms | 76 ms | 170 MiB |
+| 4 | 200x60 | 41 ms | 162 ms | 379 MiB |
+
+Slower than before. Each message now also reads the member list, but the cause was not measured
+separately.
+
 To repeat, set `CHAT_TEST_DATABASE_URL` and run
 `GOGC=30 GOMEMLIMIT=410MiB CHAT_LOAD=normal go test ./cmd/chat -run TestLoad -v` on Linux, then
 again with `CHAT_LOAD=largest`.

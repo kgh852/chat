@@ -145,6 +145,7 @@ func TestLoad(t *testing.T) {
 	}
 	db := storetest.New(t)
 	st := db.Open(t)
+	db.Lobby(t)
 	key, err := config.NewHostKey()
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +167,6 @@ func TestLoad(t *testing.T) {
 	}
 	idle := residentMiB(metricsURL)
 
-	db.Lobby(t)
 	var observers []*observer
 	var inputs []io.Writer
 	for i := range loadSessions {

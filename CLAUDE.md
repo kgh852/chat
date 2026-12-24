@@ -84,4 +84,5 @@ Non-obvious findings. Add one line when something surprises you; delete it when 
 - Bubble Tea keeps two screen buffers per session: about 1.3 MiB at 120x40, growing with the
   terminal. Terminal size and sessions per pod decide the memory limit.
 - `-race` needs cgo. On Windows run it in a Linux container; CI always runs it.
+- The sweep runs at startup and deletes closed rooms, also the empty lobby the migrations make.
 - Without CHAT_TEST_DATABASE_URL the database tests skip and still print `ok`.

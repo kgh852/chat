@@ -28,6 +28,8 @@ someone replaces the code.
 - Without an SSH key there is nothing to read, so guests only see how to make a key.
 - Messages are stored as plain text. Whoever can read the database can read private rooms.
 - New members see messages from before they joined.
+- Someone who left a direct chat can be brought back by the other person while they share a room.
+- When a room owner is banned, nobody can manage that room until the owner is unbanned.
 
 ## Revisit when
 
