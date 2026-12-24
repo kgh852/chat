@@ -41,7 +41,7 @@ func (s *Service) send(ctx context.Context, a Account, roomID int64, key, body s
 		return ErrReadOnly
 	}
 	body = strings.TrimSpace(text.Clean(body, MaxMessage))
-	if body == "" {
+	if text.Blank(body) {
 		return ErrEmpty
 	}
 	refund, ok := s.sending.take(strconv.FormatInt(a.UserID, 10))

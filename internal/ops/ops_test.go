@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func status(h http.Handler, path string) int {
@@ -87,5 +88,37 @@ func TestLoggerHidesAddressesInsideErrors(t *testing.T) {
 		if !strings.Contains(out.String(), "connection reset by peer") {
 			t.Errorf("%s: the reason is gone: %s", format, out.String())
 		}
+	}
+}
+
+func TestLoggerLimitsRepeatedLines(t *testing.T) {
+	var out bytes.Buffer
+	log := NewLogger(&out, slog.LevelInfo, "json")
+	at := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	write := func(message string) {
+		out.Reset()
+		record := slog.NewRecord(at, slog.LevelError, message, 0)
+		if err := log.With("pod", "a").Handler().Handle(t.Context(), record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	written := 0
+	for range 100 {
+		if write("request failed"); out.Len() > 0 {
+			written++
+		}
+	}
+	if written != 5 {
+		t.Errorf("%d of 100 lines written", written)
+	}
+	if write("other"); out.Len() == 0 {
+		t.Error("another message was dropped")
+	}
+	at = at.Add(10 * time.Second)
+	if write("request failed"); !strings.Contains(out.String(), `"suppressed":95`) {
+		t.Errorf("no count of dropped lines: %s", out.String())
+	}
+	if write("request failed"); strings.Contains(out.String(), "suppressed") {
+		t.Errorf("count repeated: %s", out.String())
 	}
 }

@@ -158,3 +158,18 @@ func TestResendIsStoredOnce(t *testing.T) {
 		t.Errorf("banned resend: %v", err)
 	}
 }
+
+func TestInvisibleMessagesAreEmpty(t *testing.T) {
+	f := setup(t)
+	mina := f.join(t, 1, "mina")
+	for _, body := range []string{"\u3164", "\u2800 \u2800", "\u115f\u1160", "\u200d", "\ufe0f", "\u00a0"} {
+		if err := f.Send(t.Context(), mina, 1, "", body); !errors.Is(err, chat.ErrEmpty) {
+			t.Errorf("%+q: %v", body, err)
+		}
+	}
+	for _, body := range []string{"ㅋ", ".", "👍🏽", "한\u3164글"} {
+		if err := f.Send(t.Context(), mina, 1, "", body); err != nil {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}
