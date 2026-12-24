@@ -66,3 +66,11 @@ func nicknameError(err error) error {
 	}
 	return err
 }
+
+func (s *Store) SetBanned(ctx context.Context, id int64, banned bool) error {
+	_, err := s.pool.Exec(ctx, "UPDATE users SET banned_at = CASE WHEN $2 THEN now() END WHERE id = $1", id, banned)
+	if err != nil {
+		return fmt.Errorf("set ban: %w", err)
+	}
+	return nil
+}

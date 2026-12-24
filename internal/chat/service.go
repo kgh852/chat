@@ -22,6 +22,7 @@ type Service struct {
 	admins      map[string]bool
 	metrics     *ops.Metrics
 	newAccounts *rateLimit
+	sending     *rateLimit
 }
 
 func New(st *store.Store, admins []string, now func() time.Time, m *ops.Metrics) *Service {
@@ -30,6 +31,7 @@ func New(st *store.Store, admins []string, now func() time.Time, m *ops.Metrics)
 		admins:      map[string]bool{},
 		metrics:     m,
 		newAccounts: newRateLimit(accountsPerAddress, accountWindow, now),
+		sending:     newRateLimit(messagesInRow, messagesWindow, now),
 	}
 	for _, fingerprint := range admins {
 		s.admins[fingerprint] = true
