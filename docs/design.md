@@ -180,9 +180,14 @@ presence (session_id, user_id, room_id, heartbeat_at)
 |---|---|
 | Sessions per IP | 5 |
 | New connections per IP | 20 per minute |
+| New sessions per IP | 20 per minute, also on one shared connection |
+| Refused sessions per connection | 20, then the connection is closed |
+| Connection without a session, or session without a shell | 15 s |
+| Input that never completes a key or a paste | 128 KiB, then the session ends |
+| Requests on a session | 1 KiB each, 8 color variables, anything unknown refused |
 | New accounts per IP | 3 per hour |
 | Sessions per pod | 200 |
-| Time to finish the handshake | 10 s |
+| Time to finish the handshake | 60 s, so a first visitor can answer the host key question |
 | Messages per user | 5 per 5 s |
 | Message length | 500 characters |
 

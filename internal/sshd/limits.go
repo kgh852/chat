@@ -1,7 +1,6 @@
 package sshd
 
 import (
-	"net"
 	"net/netip"
 	"sync"
 	"time"
@@ -18,6 +17,7 @@ type Limits struct {
 	SessionsPerPod            int
 	ConnectionsPerIPPerMinute int
 	HandshakeTimeout          time.Duration
+	UnusedTimeout             time.Duration
 	KeepaliveEvery            time.Duration
 	KeepaliveReply            time.Duration
 	MaxColumns                int
@@ -29,7 +29,8 @@ func DefaultLimits() Limits {
 		SessionsPerIP:             5,
 		SessionsPerPod:            200,
 		ConnectionsPerIPPerMinute: 20,
-		HandshakeTimeout:          10 * time.Second,
+		HandshakeTimeout:          60 * time.Second,
+		UnusedTimeout:             15 * time.Second,
 		KeepaliveEvery:            30 * time.Second,
 		KeepaliveReply:            15 * time.Second,
 		MaxColumns:                300,
@@ -43,42 +44,33 @@ type limiter struct {
 	mu          sync.Mutex
 	connections usage
 	sessions    usage
-	recent      map[netip.Addr]int
 	windowStart time.Time
 }
 
 type usage struct {
-	total int
-	perIP map[netip.Addr]int
+	total  int
+	perIP  map[netip.Addr]int
+	recent map[netip.Addr]int
+}
+
+func newUsage() usage {
+	return usage{perIP: map[netip.Addr]int{}, recent: map[netip.Addr]int{}}
 }
 
 func newLimiter(limits Limits) *limiter {
 	return &limiter{
 		limits:      limits,
 		now:         time.Now,
-		connections: usage{perIP: map[netip.Addr]int{}},
-		sessions:    usage{perIP: map[netip.Addr]int{}},
-		recent:      map[netip.Addr]int{},
+		connections: newUsage(),
+		sessions:    newUsage(),
 	}
 }
 
 func (l *limiter) connect(addr netip.Addr) (release func(), ok bool) {
-	client := clientPrefix(addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if now := l.now(); now.Sub(l.windowStart) >= rateWindow {
-		l.windowStart = now
-		clear(l.recent)
-	}
-	if l.recent[client] >= l.limits.ConnectionsPerIPPerMinute {
-		return nil, false
-	}
-	release, ok = l.take(&l.connections, client,
+	return l.take(&l.connections, clientPrefix(addr),
 		connectionsPerSession*l.limits.SessionsPerIP, connectionsPerSession*l.limits.SessionsPerPod)
-	if ok {
-		l.recent[client]++
-	}
-	return release, ok
 }
 
 func (l *limiter) openSession(addr netip.Addr) (release func(), ok bool) {
@@ -88,9 +80,15 @@ func (l *limiter) openSession(addr netip.Addr) (release func(), ok bool) {
 }
 
 func (l *limiter) take(u *usage, client netip.Addr, perIP, total int) (release func(), ok bool) {
-	if u.total >= total || u.perIP[client] >= perIP {
+	if now := l.now(); now.Sub(l.windowStart) >= rateWindow {
+		l.windowStart = now
+		clear(l.connections.recent)
+		clear(l.sessions.recent)
+	}
+	if u.total >= total || u.perIP[client] >= perIP || u.recent[client] >= l.limits.ConnectionsPerIPPerMinute {
 		return nil, false
 	}
+	u.recent[client]++
 	u.total++
 	u.perIP[client]++
 	return sync.OnceFunc(func() {
@@ -113,16 +111,6 @@ func clientPrefix(addr netip.Addr) netip.Addr {
 		return addr
 	}
 	return prefix.Addr()
-}
-
-type countedConn struct {
-	net.Conn
-	release func()
-}
-
-func (c countedConn) Close() error {
-	c.release()
-	return c.Conn.Close()
 }
 
 func (l *limiter) openSessions() int {
