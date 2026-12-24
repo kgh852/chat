@@ -98,13 +98,15 @@ func (s *Server) waitForSessions(ctx context.Context) error {
 	return nil
 }
 
-func (s *Server) admit(_ ssh.Context, conn net.Conn) net.Conn {
+func (s *Server) admit(ctx ssh.Context, conn net.Conn) net.Conn {
 	release, ok := s.limiter.connect(address(conn.RemoteAddr()))
 	if !ok {
 		s.metrics.Connections.WithLabelValues("limited").Inc()
 		return nil
 	}
-	return countedConn{Conn: conn, release: release}
+	tracked := track(conn, release, s.limits.HandshakeTimeout, s.limits.UnusedTimeout)
+	ctx.SetValue(connectionKey{}, tracked)
+	return tracked
 }
 
 func (s *Server) openChannel(srv *ssh.Server, conn *gossh.ServerConn, channel gossh.NewChannel, ctx ssh.Context) {
@@ -114,25 +116,50 @@ func (s *Server) openChannel(srv *ssh.Server, conn *gossh.ServerConn, channel go
 		return
 	default:
 	}
+	tracked := ctx.Value(connectionKey{}).(*connection)
 	release, ok := s.limiter.openSession(address(conn.RemoteAddr()))
 	if !ok {
 		s.metrics.Connections.WithLabelValues("limited").Inc()
+		if tracked.refuse() {
+			_ = tracked.Close()
+			return
+		}
 		_ = channel.Reject(gossh.ResourceShortage, "too many open sessions")
 		return
 	}
 	defer release()
-	done, cancel := context.WithCancel(ctx)
+	tracked.sessionOpened()
+	defer tracked.sessionClosed()
+	life, cancel := newSessionContext(ctx)
+	defer life.waitForScreen()
 	defer cancel()
-	go keepAlive(done, conn, s.limits.KeepaliveEvery, s.limits.KeepaliveReply)
-	ssh.DefaultSessionHandler(srv, conn, channel, ctx)
+	go keepAlive(life, conn, s.limits.KeepaliveEvery, s.limits.KeepaliveReply)
+	go s.dropWithoutScreen(life, tracked)
+	ssh.DefaultSessionHandler(srv, conn, filteredChannel{channel}, life)
+}
+
+func (s *Server) dropWithoutScreen(life *sessionContext, conn *connection) {
+	timeout := time.NewTimer(s.limits.UnusedTimeout)
+	defer timeout.Stop()
+	select {
+	case <-life.started:
+	case <-life.Done():
+	case <-timeout.C:
+		_ = conn.Close()
+	}
 }
 
 func terminalOnly(sess ssh.Session, requestType string) bool {
 	_, _, hasPty := sess.Pty()
-	return requestType == "shell" && hasPty && sess.RawCommand() == ""
+	if requestType != "shell" || !hasPty || sess.RawCommand() != "" {
+		return false
+	}
+	sess.Context().(*sessionContext).screenStarted()
+	return true
 }
 
 func (s *Server) handle(sess ssh.Session) {
+	defer sess.Context().(*sessionContext).screenEnded()
 	id := identify(sess)
 	kind := "user"
 	if id.Guest() {

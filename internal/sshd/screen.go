@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	tea "charm.land/bubbletea/v2"
@@ -75,6 +76,7 @@ func (s *Server) runScreen(sess ssh.Session, id Identity) {
 	options := append(wishtea.MakeOptions(sess),
 		tea.WithContext(ctx),
 		tea.WithoutSignalHandler(),
+		tea.WithInput(nil),
 		tea.WithWindowSize(size.Width, size.Height),
 	)
 	program := tea.NewProgram(s.screen(ctx, id), options...)
@@ -82,6 +84,11 @@ func (s *Server) runScreen(sess ssh.Session, id Identity) {
 	finished := make(chan struct{})
 	defer close(finished)
 	go s.forwardWindows(sess, program, finished)
+	go func() {
+		if err := forwardInput(ctx, sess, pty.Term, program.Send); errors.Is(err, errEndlessInput) {
+			program.Send(tea.Quit())
+		}
+	}()
 	go func() {
 		select {
 		case <-s.stopping:
