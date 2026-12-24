@@ -13,6 +13,8 @@ const (
 	queryTimeout       = 2500 * time.Millisecond
 	accountsPerAddress = 3
 	accountWindow      = time.Hour
+	renamesPerUser     = 1
+	renameWindow       = time.Hour
 )
 
 var ErrReadOnly = errors.New("guests can only read")
@@ -23,6 +25,7 @@ type Service struct {
 	metrics     *ops.Metrics
 	newAccounts *rateLimit
 	sending     *rateLimit
+	renames     *rateLimit
 }
 
 func New(st *store.Store, admins []string, now func() time.Time, m *ops.Metrics) *Service {
@@ -32,6 +35,7 @@ func New(st *store.Store, admins []string, now func() time.Time, m *ops.Metrics)
 		metrics:     m,
 		newAccounts: newRateLimit(accountsPerAddress, accountWindow, now),
 		sending:     newRateLimit(messagesInRow, messagesWindow, now),
+		renames:     newRateLimit(renamesPerUser, renameWindow, now),
 	}
 	for _, fingerprint := range admins {
 		s.admins[fingerprint] = true

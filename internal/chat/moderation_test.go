@@ -121,3 +121,26 @@ func TestRoomName(t *testing.T) {
 		t.Errorf("rooms = %+v, %v", rooms, err)
 	}
 }
+
+func TestRenamingDoesNotDodgeModeration(t *testing.T) {
+	f := setup(t, person(1).Fingerprint)
+	admin, spammer := f.join(t, 1, "admin"), f.join(t, 2, "spammer")
+	if err := f.Send(t.Context(), spammer, 1, "junk"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Rename(t.Context(), spammer, "innocent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DeleteLast(t.Context(), admin, 1, "Spammer", 1); err != nil {
+		t.Errorf("delete by the old name: %v", err)
+	}
+	if left := bodies(t, f); len(left) != 0 {
+		t.Errorf("left %q", left)
+	}
+	if err := f.Ban(t.Context(), admin, "spammer"); err != nil {
+		t.Errorf("ban by the old name: %v", err)
+	}
+	if _, err := f.Login(t.Context(), person(2)); !errors.Is(err, chat.ErrBanned) {
+		t.Errorf("login after the ban: %v", err)
+	}
+}

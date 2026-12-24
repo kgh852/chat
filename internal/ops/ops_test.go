@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,6 +62,30 @@ func TestLoggerDropsRemote(t *testing.T) {
 		}
 		if !strings.Contains(out.String(), "boom") {
 			t.Errorf("other attributes lost: %s", out.String())
+		}
+	}
+}
+
+func TestLoggerHidesAddressesInsideErrors(t *testing.T) {
+	broken := &net.OpError{
+		Op: "write", Net: "tcp",
+		Source: &net.TCPAddr{IP: net.ParseIP("10.0.0.5"), Port: 2222},
+		Addr:   &net.TCPAddr{IP: net.ParseIP("203.0.113.9"), Port: 50128},
+		Err:    errors.New("connection reset by peer"),
+	}
+	v6 := &net.OpError{Op: "read", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("2001:db8::7"), Port: 50128}, Err: errors.New("reset")}
+	for _, format := range []string{"json", "text"} {
+		var out bytes.Buffer
+		log := NewLogger(&out, slog.LevelInfo, format)
+		log.Warn("failed for 203.0.113.9:1", "err", fmt.Errorf("accept: %w", broken), "error", v6, "note", broken.Error(), "peer", broken.Addr)
+		log.With("err", broken).WithGroup("ssh").Info("again", slog.Group("conn", "err", v6))
+		for _, secret := range []string{"203.0.113.9", "2001:db8::7", "50128"} {
+			if strings.Contains(out.String(), secret) {
+				t.Errorf("%s: %s in %s", format, secret, out.String())
+			}
+		}
+		if !strings.Contains(out.String(), "connection reset by peer") {
+			t.Errorf("%s: the reason is gone: %s", format, out.String())
 		}
 	}
 }

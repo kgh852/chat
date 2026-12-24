@@ -40,9 +40,16 @@ func (s *Store) UserByFingerprint(ctx context.Context, fingerprint string) (User
 }
 
 func (s *Store) CreateUser(ctx context.Context, fingerprint, nickname string) (User, error) {
-	u, err := scanUser(s.pool.QueryRow(ctx,
-		"INSERT INTO users (fingerprint, nickname) VALUES ($1, $2) ON CONFLICT (fingerprint) DO NOTHING RETURNING "+userColumns,
-		fingerprint, nickname))
+	var u User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		u, err = scanUser(tx.QueryRow(ctx,
+			"INSERT INTO users (fingerprint, nickname) VALUES ($1, $2) ON CONFLICT (fingerprint) DO NOTHING RETURNING "+userColumns,
+			fingerprint, nickname))
+		if err != nil {
+			return err
+		}
+		return claimNickname(ctx, tx, u.ID, nickname)
+	})
 	if errors.Is(err, ErrNotFound) {
 		return s.UserByFingerprint(ctx, fingerprint)
 	}
@@ -53,8 +60,28 @@ func (s *Store) CreateUser(ctx context.Context, fingerprint, nickname string) (U
 }
 
 func (s *Store) RenameUser(ctx context.Context, id int64, nickname string) error {
-	if _, err := s.pool.Exec(ctx, "UPDATE users SET nickname = $2 WHERE id = $1", id, nickname); err != nil {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "UPDATE users SET nickname = $2 WHERE id = $1", id, nickname); err != nil {
+			return err
+		}
+		return claimNickname(ctx, tx, id, nickname)
+	})
+	if err != nil {
 		return fmt.Errorf("rename user: %w", nicknameError(err))
+	}
+	return nil
+}
+
+func claimNickname(ctx context.Context, tx pgx.Tx, id int64, nickname string) error {
+	claimed, err := tx.Exec(ctx, `
+		INSERT INTO nicknames (nickname, user_id) VALUES (lower($1), $2)
+		ON CONFLICT (nickname) DO UPDATE SET user_id = excluded.user_id WHERE nicknames.user_id = excluded.user_id`,
+		nickname, id)
+	if err != nil {
+		return err
+	}
+	if claimed.RowsAffected() == 0 {
+		return ErrNicknameTaken
 	}
 	return nil
 }
@@ -68,7 +95,7 @@ func nicknameError(err error) error {
 }
 
 func (s *Store) UserByNickname(ctx context.Context, nickname string) (User, error) {
-	u, err := scanUser(s.pool.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE lower(nickname) = lower($1)", nickname))
+	u, err := scanUser(s.pool.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id = (SELECT user_id FROM nicknames WHERE nickname = lower($1))", nickname))
 	if err != nil {
 		return User{}, fmt.Errorf("find user: %w", err)
 	}

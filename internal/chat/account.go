@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 
 	"github.com/kgh852/chat/internal/sshd"
 	"github.com/kgh852/chat/internal/store"
@@ -17,6 +18,7 @@ var (
 	ErrBanned          = errors.New("banned")
 	ErrNicknameInvalid = errors.New("nickname invalid")
 	ErrTooManyAccounts = errors.New("too many new accounts")
+	ErrRenamedRecently = errors.New("renamed recently")
 )
 
 var nicknamePattern = regexp.MustCompile(`^[A-Za-z0-9_가-힣-]{2,16}$`)
@@ -93,9 +95,14 @@ func (s *Service) Rename(ctx context.Context, a Account, nickname string) (Accou
 	if err != nil {
 		return a, err
 	}
+	refund, ok := s.renames.take(strconv.FormatInt(a.UserID, 10))
+	if !ok {
+		return a, ErrRenamedRecently
+	}
 	ctx, cancel := limited(ctx)
 	defer cancel()
 	if err := s.store.RenameUser(ctx, a.UserID, name); err != nil {
+		refund()
 		return a, s.observe(err)
 	}
 	a.Nickname = name

@@ -70,6 +70,8 @@ type app struct {
 	feed      Feed
 	feedCtx   context.Context
 	closeFeed func()
+	reading   chan struct{}
+	readFrom  time.Time
 	log       messageLog
 	loading   bool
 	reloadDue bool
@@ -122,7 +124,7 @@ func New(ctx context.Context, c Chat, subscribe func(roomID int64) Feed, id sshd
 	input.Focus()
 	return &app{
 		ctx: ctx, chat: c, subscribe: subscribe, id: id, session: rand.Text(),
-		input: input, closeFeed: func() {}, unread: map[int64]int{},
+		input: input, closeFeed: func() {}, reading: make(chan struct{}, 1), unread: map[int64]int{},
 	}
 }
 
@@ -276,6 +278,8 @@ func explain(err error) string {
 		return "Use 2 to 16 letters, digits, - or _."
 	case errors.Is(err, chat.ErrTooManyAccounts):
 		return "Too many new accounts from your network. Try again in an hour."
+	case errors.Is(err, chat.ErrRenamedRecently):
+		return "You can change your nickname once an hour."
 	case errors.Is(err, chat.ErrTooFast):
 		return "Too fast. Wait a few seconds."
 	case errors.Is(err, chat.ErrReadOnly):
