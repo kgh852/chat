@@ -247,3 +247,39 @@ type closingFeed struct{ closed chan struct{} }
 func (f closingFeed) Events() <-chan hub.Event { return nil }
 func (f closingFeed) Behind() bool             { return false }
 func (f closingFeed) Close()                   { close(f.closed) }
+
+func TestResendingAfterAnErrorKeepsTheKey(t *testing.T) {
+	f := &fakeChat{sendErr: errors.New("timed out")}
+	d := inRoom(t, f)
+	tries := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.keys)
+	}
+	enter := func() {
+		before := tries()
+		d.press(tea.KeyEnter)
+		d.until("send finished", func() bool { return tries() == before+1 && !d.model.(*app).busy })
+	}
+	d.typeText("hello")
+	enter()
+	f.with(func() { f.sendErr = nil })
+	enter()
+	d.typeText("hello")
+	enter()
+	f.with(func() { f.sendErr = errors.New("timed out") })
+	d.typeText("one")
+	enter()
+	d.typeText(" more")
+	enter()
+	keys := f.keys
+	if keys[0] == "" || keys[0] != keys[1] {
+		t.Errorf("resend used %q then %q", keys[0], keys[1])
+	}
+	if keys[2] == keys[1] {
+		t.Error("the same text sent on purpose reused the key")
+	}
+	if keys[4] == keys[3] {
+		t.Error("edited text reused the key")
+	}
+}

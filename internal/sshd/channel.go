@@ -53,6 +53,7 @@ func (c *sessionContext) waitForScreen() {
 
 type filteredChannel struct {
 	gossh.NewChannel
+	flooded func()
 }
 
 func (c filteredChannel) Accept() (gossh.Channel, <-chan *gossh.Request, error) {
@@ -72,7 +73,7 @@ func (c filteredChannel) Accept() (gossh.Channel, <-chan *gossh.Request, error) 
 			allowed <- request
 		}
 	}()
-	return channel, allowed, nil
+	return drain(channel, c.flooded), allowed, nil
 }
 
 func allowedRequest(request *gossh.Request, variables *int) bool {

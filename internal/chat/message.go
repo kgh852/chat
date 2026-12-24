@@ -23,8 +23,8 @@ var (
 	ErrTooFast = errors.New("too many messages")
 )
 
-func (s *Service) Send(ctx context.Context, a Account, roomID int64, body string) error {
-	err := s.send(ctx, a, roomID, body)
+func (s *Service) Send(ctx context.Context, a Account, roomID int64, key, body string) error {
+	err := s.send(ctx, a, roomID, key, body)
 	switch {
 	case err == nil:
 		s.metrics.Messages.WithLabelValues("sent").Inc()
@@ -36,7 +36,7 @@ func (s *Service) Send(ctx context.Context, a Account, roomID int64, body string
 	return err
 }
 
-func (s *Service) send(ctx context.Context, a Account, roomID int64, body string) error {
+func (s *Service) send(ctx context.Context, a Account, roomID int64, key, body string) error {
 	if a.Guest {
 		return ErrReadOnly
 	}
@@ -50,9 +50,12 @@ func (s *Service) send(ctx context.Context, a Account, roomID int64, body string
 	}
 	ctx, cancel := limited(ctx)
 	defer cancel()
-	_, err := s.store.InsertMessage(ctx, roomID, a.UserID, body)
+	_, err := s.store.InsertMessage(ctx, roomID, a.UserID, key, body)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrBanned
+	}
+	if errors.Is(err, store.ErrAlreadySent) {
+		return nil
 	}
 	if err != nil {
 		refund()

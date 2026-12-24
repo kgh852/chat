@@ -146,10 +146,11 @@ lower ID can be committed after a higher one.
 ```sql
 users    (id, fingerprint UNIQUE, nickname, banned_at, created_at)
 rooms    (id, name UNIQUE, created_by, created_at)
-messages (id, room_id, user_id, body, created_at, deleted_at)
+messages (id, room_id, user_id, body, send_key, created_at, deleted_at)
 presence (session_id, user_id, room_id, heartbeat_at)
 ```
 
+- Unique index on `messages (user_id, send_key)`: resending after an error stores the message once.
 - `nicknames (nickname PRIMARY KEY, user_id)`: every name ever used, lower case, and its owner.
 - Unique index on `lower(nickname)`; index `messages (room_id, id)`.
 - `presence` gives one online list across pods. Rows with an old heartbeat are ignored and
@@ -185,6 +186,7 @@ presence (session_id, user_id, room_id, heartbeat_at)
 | Refused sessions per connection | 20, then the connection is closed |
 | Connection without a session, or session without a shell | 15 s |
 | Input that never completes a key or a paste | 128 KiB, then the session ends |
+| Input waiting for the screen | 256 KiB, then the connection is closed |
 | Requests on a session | 1 KiB each, 8 color variables, anything unknown refused |
 | New accounts per IP | 3 per hour |
 | Sessions per pod | 70, set by [measured memory](run.md#load) |

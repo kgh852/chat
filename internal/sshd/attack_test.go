@@ -249,3 +249,37 @@ func TestSlowPeopleCanFinishTheHandshake(t *testing.T) {
 		t.Errorf("%s to answer the host key question", got)
 	}
 }
+
+func TestSideDataIsDiscarded(t *testing.T) {
+	_, addr := start(t, DefaultLimits(), newProbe().screen)
+	channel, requests, err := dial(t, addr).OpenChannel("session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go gossh.DiscardRequests(requests)
+	written := make(chan struct{})
+	go func() {
+		if _, err := channel.Stderr().Write(make([]byte, 5<<20)); err == nil {
+			close(written)
+		}
+	}()
+	closed(t, "unused data read and dropped", written)
+}
+
+type slowModel struct{ probeModel }
+
+func (m slowModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(tea.KeyPressMsg); ok {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return m, nil
+}
+
+func TestKeysFasterThanTheScreenEndTheSession(t *testing.T) {
+	_, addr := start(t, DefaultLimits(), func(context.Context, Identity) tea.Model {
+		return slowModel{probeModel{newProbe()}}
+	})
+	term := mustOpen(t, dial(t, addr))
+	go func() { _, _ = term.in.Write([]byte(strings.Repeat("a", 1<<20))) }()
+	closed(t, "flooding session ended", term.done)
+}

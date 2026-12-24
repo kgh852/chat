@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
@@ -245,9 +246,12 @@ func (a *app) submit() tea.Cmd {
 	if cmd, ok := ParseInput(typed); ok {
 		return a.command(cmd, typed)
 	}
-	account, room := a.account, a.room.ID
+	if a.draft.room != a.room.ID || a.draft.text != typed {
+		a.draft = draft{a.room.ID, typed, rand.Text()}
+	}
+	account, sent := a.account, a.draft
 	return a.start(func() finished {
-		return finished{typed: typed, err: a.chat.Send(a.ctx, account, room, typed)}
+		return finished{typed: typed, err: a.chat.Send(a.ctx, account, sent.room, sent.key, sent.text)}
 	})
 }
 
@@ -257,6 +261,7 @@ func (a *app) start(work func() finished) tea.Cmd {
 }
 
 func (a *app) forget(typed string) {
+	a.draft = draft{}
 	if rest, ok := strings.CutPrefix(a.input.Value(), typed); ok {
 		a.input.SetValue(rest)
 		a.input.CursorEnd()

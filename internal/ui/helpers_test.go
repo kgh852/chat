@@ -26,6 +26,7 @@ type fakeChat struct {
 	register func(nickname string) error
 	sendErr  error
 	sent     []string
+	keys     []string
 	rooms    []store.Room
 	history  []store.Message
 	online   []string
@@ -105,9 +106,10 @@ func (f *fakeChat) Rename(_ context.Context, a chat.Account, nickname string) (c
 	return a, nil
 }
 
-func (f *fakeChat) Send(_ context.Context, _ chat.Account, _ int64, body string) error {
+func (f *fakeChat) Send(_ context.Context, _ chat.Account, _ int64, key, body string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.keys = append(f.keys, key)
 	if f.sendErr != nil {
 		return f.sendErr
 	}

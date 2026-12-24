@@ -58,7 +58,7 @@ func (w world) say(t *testing.T, body string) store.Message {
 	t.Helper()
 	deadline := time.Now().Add(wait)
 	for {
-		m, err := w.st.InsertMessage(t.Context(), w.room, w.user, body)
+		m, err := w.st.InsertMessage(t.Context(), w.room, w.user, "", body)
 		if err == nil {
 			return m
 		}
@@ -132,7 +132,7 @@ func TestSlowSubscriberDoesNotBlock(t *testing.T) {
 	slow, fast := h.Subscribe(w.room), h.Subscribe(w.room)
 	go func() {
 		for i := range 1000 {
-			_, _ = w.st.InsertMessage(context.Background(), w.room, w.user, fmt.Sprint(i))
+			_, _ = w.st.InsertMessage(context.Background(), w.room, w.user, "", fmt.Sprint(i))
 		}
 	}()
 	for i := range 1000 {
