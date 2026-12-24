@@ -61,7 +61,7 @@ The room:
                 │                                      │
 ────────────────────────────────────────────────────────────────────
  > type a message_
- enter send   tab rooms   pgup history   ? help   ctrl+c quit
+ enter send   tab switch room   pgup history   /help   ctrl+c quit
 ```
 
 Side columns collapse on narrow terminals: online list first, then rooms.
@@ -72,7 +72,7 @@ Side columns collapse on narrow terminals: online list first, then rooms.
 | Nickname | Unique ignoring case, 2 to 16 characters from `a-z A-Z 0-9 _ -` and Hangul syllables. The SSH user name is only a prefilled suggestion. |
 | No SSH key | Enters as a read-only guest and sees how to create a key with `ssh-keygen`. |
 | Rooms | Public. `lobby` exists from the start; only an admin creates more. |
-| History | Last 100 messages on entry, older on scroll. Deleted after 30 days. |
+| History | Last 100 messages on entry, up to 500 on scroll. Deleted after 30 days. |
 | Admin | Fingerprints listed in env. `/room name`, `/delete nick [count]`, `/ban nick`, `/unban nick`. Everyone has `/nick name`. |
 
 Moderation is in the first version because a public chat without it cannot be cleaned up
@@ -136,9 +136,10 @@ flowchart LR
 4. A session whose buffer is full is marked behind and reloads from Postgres. A slow client
    never blocks the others.
 
-After the listening connection drops, the hub reconnects and re-reads recent messages.
-IDs are assigned before commit, so a lower ID can appear after a higher one: the re-read
-overlaps by a time window and drops duplicates, instead of asking for `id > last_seen`.
+After the listening connection drops, the hub reconnects, issues `LISTEN`, and then tells every
+session to reload from Postgres. Listening before reloading leaves no gap: a message is either
+already in the reload or still to be announced. The UI sorts and de-duplicates by ID, because a
+lower ID can be committed after a higher one.
 
 ### Data
 

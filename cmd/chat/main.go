@@ -13,10 +13,15 @@ import (
 	"syscall"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/kgh852/chat/internal/chat"
 	"github.com/kgh852/chat/internal/config"
+	"github.com/kgh852/chat/internal/hub"
 	"github.com/kgh852/chat/internal/ops"
 	"github.com/kgh852/chat/internal/sshd"
 	"github.com/kgh852/chat/internal/store"
+	"github.com/kgh852/chat/internal/ui"
 )
 
 const (
@@ -71,7 +76,15 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer) error
 		return err
 	}
 	defer st.Close()
-	sshServer, err := sshd.New(cfg.HostKeyPEM, sshd.DefaultLimits(), newWelcome, metrics)
+	events := hub.New(st, cfg.DatabaseURL, metrics)
+	hubCtx, stopHub := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopHub()
+	go func() { _ = events.Run(hubCtx) }()
+	service := chat.New(st, cfg.AdminFingerprints, time.Now, metrics)
+	screen := func(ctx context.Context, id sshd.Identity) tea.Model {
+		return ui.New(ctx, service, func(roomID int64) ui.Feed { return events.Subscribe(roomID) }, id)
+	}
+	sshServer, err := sshd.New(cfg.HostKeyPEM, sshd.DefaultLimits(), screen, metrics)
 	if err != nil {
 		return err
 	}
