@@ -156,7 +156,12 @@ git switch main && git pull
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-## Load criteria
+## Load
+
+Current limit: 70 sessions per pod, measured with 512 MiB and `GOGC=30`. The attempts that led
+there are kept below.
+
+### First criteria
 
 Written before measuring. One server process, Postgres in a container, clients over real SSH.
 
@@ -170,7 +175,7 @@ Written before measuring. One server process, Postgres in a container, clients o
 
 Two runs, both must pass. A miss is recorded as a miss.
 
-### Result: missed
+### First criteria: missed
 
 2026-12-24, linux/amd64 container on a desktop PC, 200 sessions of 120x40:
 
@@ -250,3 +255,21 @@ and 6% in run 5. 100 of the largest terminals need more than the pod has.
 Written before measuring. Scaling run 5 by session count gives about 378 MiB for 70 sessions,
 below `GOMEMLIMIT=410MiB`. The per-pod limit drops to 70. `GOGC=30`, the same message load, the
 same conditions as the second criteria, two runs each, all must pass.
+
+### Result: passed
+
+2026-12-24, idle PC, 8000 deliveries observed per run, none lost:
+
+| Run | Terminal | p50 | p99 | Peak RSS |
+|---|---|---|---|---|
+| 1 | 120x40 | 14 ms | 44 ms | 165 MiB |
+| 2 | 200x60 | 24 ms | 83 ms | 372 MiB |
+| 3 | 120x40 | 14 ms | 45 ms | 165 MiB |
+| 4 | 200x60 | 24 ms | 80 ms | 370 MiB |
+
+Measured on a desktop PC, not on the k3s node. Delivery times there will differ; memory should
+be close.
+
+To repeat, set `CHAT_TEST_DATABASE_URL` and run
+`GOGC=30 GOMEMLIMIT=410MiB CHAT_LOAD=normal go test ./cmd/chat -run TestLoad -v` on Linux, then
+again with `CHAT_LOAD=largest`.
