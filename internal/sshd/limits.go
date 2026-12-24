@@ -130,3 +130,7 @@ func (l *limiter) openSessions() int {
 	defer l.mu.Unlock()
 	return l.sessions.total
 }
+
+func (i Identity) Client() string {
+	return clientPrefix(i.Remote).String()
+}

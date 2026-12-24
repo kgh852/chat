@@ -16,9 +16,11 @@ import (
 	"github.com/kgh852/chat/internal/config"
 	"github.com/kgh852/chat/internal/ops"
 	"github.com/kgh852/chat/internal/sshd"
+	"github.com/kgh852/chat/internal/store"
 )
 
 const (
+	databaseWait  = 30 * time.Second
 	stopTimeout   = 10 * time.Second
 	restartNotice = "Server is restarting. Run the same command to come back."
 )
@@ -64,13 +66,17 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer) error
 
 	metrics := ops.NewMetrics(version)
 	health := &ops.Health{}
-	ready := func(context.Context) error { return nil }
+	st, err := openStore(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
 	sshServer, err := sshd.New(cfg.HostKeyPEM, sshd.DefaultLimits(), newWelcome, metrics)
 	if err != nil {
 		return err
 	}
 	opsServer := &http.Server{
-		Handler:           ops.NewHandler(metrics, health, ready),
+		Handler:           ops.NewHandler(metrics, health, st.Ping),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	defer func() { _ = opsServer.Close() }()
@@ -98,6 +104,28 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer) error
 	}
 	slog.Info("stopped")
 	return nil
+}
+
+func openStore(ctx context.Context, databaseURL string) (*store.Store, error) {
+	st, err := store.Open(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, databaseWait)
+	defer cancel()
+	for {
+		err := st.Migrate(ctx)
+		if err == nil {
+			return st, nil
+		}
+		slog.Warn("database not ready", "error", err)
+		select {
+		case <-ctx.Done():
+			st.Close()
+			return nil, fmt.Errorf("database not ready within %s: %w", databaseWait, err)
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func start(ctx context.Context, port int, serve func(net.Listener) error, failed chan<- error) error {
