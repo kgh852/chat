@@ -45,7 +45,7 @@ func TestDeleteLast(t *testing.T) {
 	boss, mina, jun := f.join(t, 1, "boss"), f.join(t, 2, "mina"), f.join(t, 3, "jun")
 	say := func(a chat.Account, body string, times int) {
 		for range times {
-			if _, err := f.store.InsertMessage(t.Context(), 1, a.UserID, body); err != nil {
+			if _, err := f.store.InsertMessage(t.Context(), 1, a.UserID, "", body); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -125,7 +125,7 @@ func TestRoomName(t *testing.T) {
 func TestRenamingDoesNotDodgeModeration(t *testing.T) {
 	f := setup(t, person(1).Fingerprint)
 	admin, spammer := f.join(t, 1, "admin"), f.join(t, 2, "spammer")
-	if err := f.Send(t.Context(), spammer, 1, "junk"); err != nil {
+	if err := f.Send(t.Context(), spammer, 1, "", "junk"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Rename(t.Context(), spammer, "innocent"); err != nil {

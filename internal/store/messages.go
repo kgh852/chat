@@ -13,6 +13,8 @@ import (
 
 const Channel = "chat"
 
+var ErrAlreadySent = errors.New("already sent")
+
 type Message struct {
 	ID       int64
 	RoomID   int64
@@ -51,19 +53,26 @@ func notify(ctx context.Context, tx pgx.Tx, n Notice) error {
 	return err
 }
 
-func (s *Store) InsertMessage(ctx context.Context, roomID, userID int64, body string) (Message, error) {
+func (s *Store) InsertMessage(ctx context.Context, roomID, userID int64, key, body string) (Message, error) {
 	m := Message{RoomID: roomID, UserID: userID, Body: body}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var id *int64
+		var at *time.Time
 		err := tx.QueryRow(ctx, `WITH author AS (SELECT id, nickname FROM users WHERE id = $2 AND banned_at IS NULL),
-			added AS (INSERT INTO messages (room_id, user_id, body) SELECT $1, id, $3 FROM author RETURNING id, created_at)
-			SELECT added.id, added.created_at, author.nickname FROM added, author`,
-			roomID, userID, body).Scan(&m.ID, &m.At, &m.Nickname)
+			added AS (INSERT INTO messages (room_id, user_id, body, send_key) SELECT $1, id, $3, nullif($4, '') FROM author
+				ON CONFLICT (user_id, send_key) DO NOTHING RETURNING id, created_at)
+			SELECT added.id, added.created_at, author.nickname FROM author LEFT JOIN added ON true`,
+			roomID, userID, body, key).Scan(&id, &at, &m.Nickname)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
+		if id == nil {
+			return ErrAlreadySent
+		}
+		m.ID, m.At = *id, *at
 		return notify(ctx, tx, Notice{Kind: NoticeMessage, ID: m.ID, Room: roomID, User: userID})
 	})
 	if err != nil {

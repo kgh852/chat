@@ -135,7 +135,7 @@ func (s *Server) openChannel(srv *ssh.Server, conn *gossh.ServerConn, channel go
 	defer cancel()
 	go keepAlive(life, conn, s.limits.KeepaliveEvery, s.limits.KeepaliveReply)
 	go s.dropWithoutScreen(life, tracked)
-	ssh.DefaultSessionHandler(srv, conn, filteredChannel{channel}, life)
+	ssh.DefaultSessionHandler(srv, conn, filteredChannel{channel, func() { _ = tracked.Close() }}, life)
 }
 
 func (s *Server) dropWithoutScreen(life *sessionContext, conn *connection) {

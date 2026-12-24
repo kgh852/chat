@@ -24,7 +24,7 @@ type Chat interface {
 	Login(ctx context.Context, id sshd.Identity) (chat.Account, error)
 	Register(ctx context.Context, id sshd.Identity, nickname string) (chat.Account, error)
 	Rename(ctx context.Context, a chat.Account, nickname string) (chat.Account, error)
-	Send(ctx context.Context, a chat.Account, roomID int64, body string) error
+	Send(ctx context.Context, a chat.Account, roomID int64, key, body string) error
 	History(ctx context.Context, roomID, beforeID int64) ([]store.Message, error)
 	Rooms(ctx context.Context) ([]store.Room, error)
 	CreateRoom(ctx context.Context, a chat.Account, name string) error
@@ -52,6 +52,12 @@ const (
 	banned
 )
 
+type draft struct {
+	room int64
+	text string
+	key  string
+}
+
 type app struct {
 	ctx       context.Context
 	chat      Chat
@@ -65,6 +71,7 @@ type app struct {
 	input         textinput.Model
 	notice        string
 	busy          bool
+	draft         draft
 
 	rooms     []store.Room
 	room      store.Room

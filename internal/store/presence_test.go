@@ -65,7 +65,7 @@ func TestSweep(t *testing.T) {
 	user, err := st.CreateUser(t.Context(), "a", "mina")
 	must(t, err)
 	execute(t, db, "INSERT INTO messages (room_id, user_id, body, created_at) SELECT 1, 1, 'old', now() - interval '31 days' FROM generate_series(1, 2500)")
-	kept, err := st.InsertMessage(t.Context(), 1, user.ID, "new")
+	kept, err := st.InsertMessage(t.Context(), 1, user.ID, "", "new")
 	must(t, err)
 	must(t, st.Beat(t.Context(), "stale", user.ID, 1))
 	execute(t, db, "UPDATE presence SET heartbeat_at = now() - interval '1 hour'")
