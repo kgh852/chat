@@ -130,7 +130,7 @@ spec:
   the public Service.
 - `GOGC=30` is set in the image. `GOMEMLIMIT` is 80% of the memory limit; change both together.
 - The Postgres role owns the `chat` database and nothing else. Use the direct read-write
-  Service, not a transaction-mode pooler. Each pod uses 5 connections.
+  Service, not a transaction-mode pooler. Each pod uses 6 connections, one of them only for `/readyz`.
 
 ## After the first deploy
 
@@ -153,8 +153,10 @@ connections stop because `/readyz` fails.
 
 ```sh
 git switch main && git pull
-git tag v0.1.0 && git push origin v0.1.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
+
+CI refuses to publish a tag whose commit is not on `main`.
 
 ## Load
 

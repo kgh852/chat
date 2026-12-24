@@ -223,7 +223,7 @@ func (a *app) onLogin(msg loggedIn) tea.Cmd {
 	a.busy = false
 	switch {
 	case msg.err == nil:
-		a.account, a.notice = msg.account, ""
+		a.account, a.notice, a.stage = msg.account, "", connecting
 		return a.enter
 	case errors.Is(msg.err, chat.ErrNotRegistered):
 		a.startNaming()
@@ -288,6 +288,8 @@ func explain(err error) string {
 		return "Too many new accounts from your network. Try again in an hour."
 	case errors.Is(err, chat.ErrRenamedRecently):
 		return "You can change your nickname once an hour."
+	case errors.Is(err, chat.ErrEmpty):
+		return "That message is empty."
 	case errors.Is(err, chat.ErrTooFast):
 		return "Too fast. Wait a few seconds."
 	case errors.Is(err, chat.ErrReadOnly):

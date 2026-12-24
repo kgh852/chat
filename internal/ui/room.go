@@ -123,7 +123,10 @@ func (a *app) reload() tea.Cmd {
 		return nil
 	}
 	a.loading, a.arrived = true, nil
-	feed, room := a.feed, a.room.ID
+	feed, room, reach := a.feed, a.room.ID, int64(0)
+	if a.log.offset > 0 {
+		reach = a.log.oldest()
+	}
 	return a.read(func() tea.Msg {
 		loaded := historyLoaded{feed: feed}
 		if _, loaded.err = a.chat.Login(a.ctx, a.id); loaded.err != nil {
@@ -132,9 +135,22 @@ func (a *app) reload() tea.Cmd {
 		if loaded.rooms, loaded.err = a.chat.Rooms(a.ctx); loaded.err != nil {
 			return loaded
 		}
-		loaded.page, loaded.err = a.chat.History(a.ctx, room, 0)
+		loaded.page, loaded.err = a.historyBackTo(room, reach)
 		return loaded
 	})
+}
+
+func (a *app) historyBackTo(room, reach int64) ([]store.Message, error) {
+	held, err := a.chat.History(a.ctx, room, 0)
+	for err == nil && reach > 0 && len(held) > 0 && len(held) < maxHeld && held[0].ID > reach {
+		var older []store.Message
+		older, err = a.chat.History(a.ctx, room, held[0].ID)
+		if len(older) == 0 {
+			break
+		}
+		held = append(older, held...)
+	}
+	return held, err
 }
 
 func (a *app) read(query func() tea.Msg) tea.Cmd {

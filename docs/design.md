@@ -192,7 +192,8 @@ presence (session_id, user_id, room_id, heartbeat_at)
 | Sessions per pod | 70, set by [measured memory](run.md#load) |
 | Time to finish the handshake | 60 s, so a first visitor can answer the host key question |
 | Messages per user | 5 per 5 s |
-| Message length | 500 characters |
+| Message length | 500 characters, at least one of them visible |
+| Log lines with the same message | 5 per 10 s, then only a count |
 
 Anyone can make another key, so a ban stops a person only until they do. The new-account limit
 slows that down. Closing it fully needs invites.
@@ -209,7 +210,7 @@ after 150 ms, so holding Tab does not reach Postgres.
 |---|---|---|---|
 | `CHAT_SSH_PORT` | | `2222` | Port the app listens on |
 | `CHAT_SSH_HOST_KEY` | yes, secret | | Ed25519 private key, OpenSSH format, base64 |
-| `CHAT_DATABASE_URL` | yes, secret | | Uses 5 connections per pod. Direct Postgres address, not a transaction-mode pooler |
+| `CHAT_DATABASE_URL` | yes, secret | | Uses 6 connections per pod. Direct Postgres address, not a transaction-mode pooler |
 | `CHAT_OPS_PORT` | | `9090` | Probes and metrics, never exposed publicly |
 | `CHAT_ADMIN_FINGERPRINTS` | | empty | Comma-separated `SHA256:...` |
 | `CHAT_MESSAGE_RETENTION` | | `720h` | |

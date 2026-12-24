@@ -1,9 +1,13 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/kgh852/chat/internal/store"
 	"github.com/kgh852/chat/internal/store/storetest"
@@ -69,4 +73,30 @@ func TestPing(t *testing.T) {
 	if st.Ping(t.Context()) == nil {
 		t.Error("ping succeeded without a database")
 	}
+}
+
+func TestPingAnswersWhileQueriesWait(t *testing.T) {
+	db := storetest.New(t)
+	st := db.Open(t)
+	locker, err := pgx.Connect(t.Context(), db.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = locker.Close(context.Background()) }()
+	if _, err := locker.Exec(t.Context(), "BEGIN; LOCK TABLE users IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	waiting, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() { _, _ = st.UserByFingerprint(waiting, "a") })
+	}
+	time.Sleep(200 * time.Millisecond)
+	ctx, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if err := st.Ping(ctx); err != nil {
+		t.Errorf("ping while the pool is busy: %v", err)
+	}
+	cancel()
+	wg.Wait()
 }

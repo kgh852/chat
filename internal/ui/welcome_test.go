@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/kgh852/chat/internal/chat"
+	"github.com/kgh852/chat/internal/sshd"
 	"github.com/kgh852/chat/internal/store"
 )
 
@@ -77,4 +80,43 @@ func TestCtrlCLeavesEveryScreen(t *testing.T) {
 		d.do(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 		d.until(name+" left", func() bool { return d.exited })
 	}
+}
+
+func TestEnterTwiceEntersOnce(t *testing.T) {
+	f := &fakeChat{loginErr: chat.ErrNotRegistered, register: func(string) error { return nil }}
+	d := newDriver(t, f)
+	d.until("form", func() bool { return d.shows("Pick a nickname") })
+	slow := &slowRooms{fakeChat: f, release: make(chan struct{})}
+	d.model.(*app).chat = slow
+	d.press(tea.KeyEnter)
+	d.settle()
+	if slow.asked.Load() != 1 {
+		t.Fatal("not entering yet")
+	}
+	d.press(tea.KeyEnter)
+	d.settle()
+	close(slow.release)
+	d.until("room", func() bool { return d.shows("# lobby") })
+	d.settle()
+	if n := slow.registered.Load(); n != 1 {
+		t.Errorf("registered %d times", n)
+	}
+}
+
+type slowRooms struct {
+	*fakeChat
+	release    chan struct{}
+	asked      atomic.Int64
+	registered atomic.Int64
+}
+
+func (s *slowRooms) Rooms(ctx context.Context) ([]store.Room, error) {
+	s.asked.Add(1)
+	<-s.release
+	return s.fakeChat.Rooms(ctx)
+}
+
+func (s *slowRooms) Register(ctx context.Context, id sshd.Identity, nickname string) (chat.Account, error) {
+	s.registered.Add(1)
+	return s.fakeChat.Register(ctx, id, nickname)
 }

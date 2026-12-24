@@ -283,3 +283,21 @@ func TestResendingAfterAnErrorKeepsTheKey(t *testing.T) {
 		t.Error("edited text reused the key")
 	}
 }
+
+func TestReloadKeepsThePlaceInOldMessages(t *testing.T) {
+	f := &fakeChat{history: numbered(250)}
+	d := inRoom(t, f)
+	for !d.shows("line-040") {
+		d.press(tea.KeyPgUp)
+		d.settle()
+	}
+	before := bodyOf(d.screen())
+	loads := d.model.(*app).loads
+	f.with(func() { f.history = append(f.history[:240:240], f.history[245:]...) })
+	d.feed.events <- hub.Event{Kind: hub.MessagesGone, RoomID: 1}
+	d.until("reloaded", func() bool { return d.model.(*app).loads > loads })
+	d.settle()
+	if after := bodyOf(d.screen()); after != before {
+		t.Errorf("view moved:\n%s\nwas\n%s", after, before)
+	}
+}

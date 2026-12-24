@@ -53,14 +53,41 @@ func (l *messageLog) add(m store.Message) {
 }
 
 func (l *messageLog) replace(messages []store.Message) {
+	anchor, below, unseen := l.anchor()
 	l.entries, l.complete = nil, false
-	offset, unseen := l.offset, l.unseen
 	l.offset = 0
 	for _, m := range messages {
 		l.add(m)
 	}
-	l.offset, l.unseen = offset, unseen
+	if anchor > 0 {
+		l.offset, l.unseen = l.linesAfter(anchor)+below, unseen
+	}
 	l.clamp()
+}
+
+func (l *messageLog) anchor() (id int64, below, unseen int) {
+	if l.offset == 0 {
+		return 0, 0, 0
+	}
+	below = l.offset
+	for _, e := range slices.Backward(l.entries) {
+		if below < len(e.lines) {
+			return e.message.ID, below, l.unseen
+		}
+		below -= len(e.lines)
+	}
+	return 0, 0, 0
+}
+
+func (l *messageLog) linesAfter(id int64) int {
+	lines := 0
+	for _, e := range slices.Backward(l.entries) {
+		if e.message.ID <= id {
+			break
+		}
+		lines += len(e.lines)
+	}
+	return lines
 }
 
 func (l *messageLog) prepend(older []store.Message) {

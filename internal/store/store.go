@@ -13,12 +13,16 @@ import (
 	"github.com/kgh852/chat/migrations"
 )
 
-const poolSize = 4
+const (
+	poolSize  = 4
+	probeSize = 1
+)
 
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	probe *pgxpool.Pool
 }
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
@@ -26,12 +30,26 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	if err != nil {
 		return nil, errors.New("postgres: invalid URL")
 	}
-	cfg.MaxConns, cfg.MinConns = poolSize, poolSize
+	pool, err := openPool(ctx, cfg, poolSize)
+	if err != nil {
+		return nil, err
+	}
+	probe, err := openPool(ctx, cfg, probeSize)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &Store{pool: pool, probe: probe}, nil
+}
+
+func openPool(ctx context.Context, cfg *pgxpool.Config, size int32) (*pgxpool.Pool, error) {
+	cfg = cfg.Copy()
+	cfg.MaxConns, cfg.MinConns = size, size
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	return pool, nil
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
@@ -52,9 +70,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 }
 
 func (s *Store) Ping(ctx context.Context) error {
-	return s.pool.Ping(ctx)
+	return s.probe.Ping(ctx)
 }
 
 func (s *Store) Close() {
 	s.pool.Close()
+	s.probe.Close()
 }

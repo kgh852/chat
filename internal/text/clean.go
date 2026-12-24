@@ -9,6 +9,7 @@ import (
 
 const (
 	joiner            = '\u200d'
+	emptyBraille      = '\u2800'
 	maxMarksInARow    = 4
 	carriageReturnEOL = "\r\n"
 )
@@ -18,6 +19,13 @@ func Clean(s string, maxRunes int) string {
 	s = strings.Map(printable, s)
 	s = limitMarks(norm.NFC.String(limitMarks(s)))
 	return firstRunes(s, maxRunes)
+}
+
+func Blank(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return !unicode.IsSpace(r) && r != joiner && r != emptyBraille &&
+			!unicode.In(r, unicode.M, unicode.Other_Default_Ignorable_Code_Point)
+	})
 }
 
 func printable(r rune) rune {
