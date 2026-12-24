@@ -9,7 +9,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags "-s 
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/chat /chat
-ENV GOGC=50
+ENV GOGC=30
 USER 65532:65532
 EXPOSE 2222 9090
 ENTRYPOINT ["/chat"]

@@ -128,7 +128,7 @@ spec:
 - No CPU limit: drawing screens is bursty, and throttling shows up as typing lag.
 - Metrics need a second, cluster-internal Service or a `PodMonitor`. Do not add the ops port to
   the public Service.
-- `GOGC=50` is set in the image. `GOMEMLIMIT` is 80% of the memory limit; change both together.
+- `GOGC=30` is set in the image. `GOMEMLIMIT` is 80% of the memory limit; change both together.
 - The Postgres role owns the `chat` database and nothing else. Use the direct read-write
   Service, not a transaction-mode pooler. Each pod uses 5 connections.
 
@@ -212,3 +212,20 @@ Two runs each, all must pass.
 
 Lint, tests and a code review were running on the same PC during the later runs. Whether that
 caused run 4 is not proven, so the set counts as missed and is repeated on an idle PC.
+
+### Second attempt: missed
+
+2026-12-24, idle PC, after the input and session changes from the review, `GOGC=50`, no message
+lost:
+
+| Run | Terminal | p50 | p99 | Peak RSS | Result |
+|---|---|---|---|---|---|
+| 1 | 120x40 | 14 ms | 51 ms | 265 MiB | missed memory |
+| 2 | 200x60 | 32 ms | 158 ms | 412 MiB | pass |
+| 3 | 120x40 | 14 ms | 54 ms | 259 MiB | missed memory |
+| 4 | 200x60 | 36 ms | 164 ms | 411 MiB | pass |
+| 5, with a heap profile | 120x40 | 14 ms | 63 ms | 258 MiB | missed memory |
+
+Live heap was 138 MiB, 104 MiB of it screen buffers. The rest of the peak is garbage waiting for
+collection, and delivery time has room, so the next attempt collects earlier: `GOGC=30`. The
+criteria stay the same.
