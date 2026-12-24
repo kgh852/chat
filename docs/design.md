@@ -69,7 +69,7 @@ Side columns collapse on narrow terminals: online list first, then rooms.
 | Topic | *Proposal* |
 |---|---|
 | Account | SHA-256 fingerprint of the public key. Another key is another account. |
-| Nickname | Unique ignoring case, 2 to 16 characters from `a-z A-Z 0-9 _ -` and Hangul syllables. The SSH user name is only a prefilled suggestion. |
+| Nickname | Unique ignoring case, 2 to 16 characters from `a-z A-Z 0-9 _ -` and Hangul syllables. The SSH user name is only a prefilled suggestion. Can change once an hour. A name once used stays with its owner, so nobody else can take it and moderation by an old name still reaches the right person. |
 | No SSH key | Enters as a read-only guest and sees how to create a key with `ssh-keygen`. |
 | Rooms | Public. `lobby` exists from the start; only an admin creates more. |
 | History | Last 100 messages on entry, up to 500 on scroll. Deleted after 30 days. |
@@ -150,6 +150,7 @@ messages (id, room_id, user_id, body, created_at, deleted_at)
 presence (session_id, user_id, room_id, heartbeat_at)
 ```
 
+- `nicknames (nickname PRIMARY KEY, user_id)`: every name ever used, lower case, and its owner.
 - Unique index on `lower(nickname)`; index `messages (room_id, id)`.
 - `presence` gives one online list across pods. Rows with an old heartbeat are ignored and
   removed, so a crashed pod does not leave ghosts.
@@ -194,7 +195,11 @@ presence (session_id, user_id, room_id, heartbeat_at)
 Anyone can make another key, so a ban stops a person only until they do. The new-account limit
 slows that down. Closing it fully needs invites.
 
-IPs exist only in memory for these counters. They are neither stored nor logged.
+IPs exist only in memory for these counters. They are neither stored nor logged; the logger also
+removes addresses from error texts.
+
+Each session runs one read query at a time. Switching rooms shows the room at once and loads it
+after 150 ms, so holding Tab does not reach Postgres.
 
 ## Config
 
