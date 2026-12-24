@@ -29,7 +29,7 @@ func freePort(t *testing.T) string {
 	return port
 }
 
-func startPod(t *testing.T, databaseURL string) (addr string, stop func() error) {
+func startPod(t *testing.T, databaseURL string, admins ...string) (addr string, stop func() error) {
 	t.Helper()
 	key, err := config.NewHostKey()
 	if err != nil {
@@ -41,6 +41,7 @@ func startPod(t *testing.T, databaseURL string) (addr string, stop func() error)
 		"CHAT_SSH_PORT":             freePort(t),
 		"CHAT_OPS_PORT":             freePort(t),
 		"CHAT_SHUTDOWN_DRAIN_DELAY": "0s",
+		"CHAT_ADMIN_FINGERPRINTS":   strings.Join(admins, ","),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
@@ -66,7 +67,7 @@ type person struct {
 	ended  chan struct{}
 }
 
-func connect(t *testing.T, addr, login string) *person {
+func newKey(t *testing.T) gossh.Signer {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -76,6 +77,17 @@ func connect(t *testing.T, addr, login string) *person {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return signer
+}
+
+func connect(t *testing.T, addr, login string) *person {
+	t.Helper()
+	return connectWith(t, addr, login, newKey(t))
+}
+
+func connectWith(t *testing.T, addr, login string, signer gossh.Signer) *person {
+	t.Helper()
+	var err error
 	cfg := &gossh.ClientConfig{
 		User: login, Auth: []gossh.AuthMethod{gossh.PublicKeys(signer)}, HostKeyCallback: gossh.InsecureIgnoreHostKey(),
 	}
@@ -154,4 +166,33 @@ func TestTwoPeopleTalk(t *testing.T) {
 	mina.sees(restartNotice, time.Second)
 	jun.types("still here\r")
 	jun.sees("jun still here", 2*time.Second)
+}
+
+func TestBanEndsSessionsEverywhere(t *testing.T) {
+	db := storetest.New(t)
+	boss, bad := newKey(t), newKey(t)
+	admin := gossh.FingerprintSHA256(boss.PublicKey())
+	first, _ := startPod(t, db.URL, admin)
+	second, _ := startPod(t, db.URL, admin)
+	chief := connectWith(t, first, "boss", boss)
+	chief.joins("boss")
+	here := connectWith(t, first, "jun", bad)
+	here.joins("jun")
+	there := connectWith(t, second, "jun", bad)
+	there.sees("# lobby", 5*time.Second)
+	here.types("spam\r")
+	chief.sees("jun spam", 2*time.Second)
+
+	chief.types("/delete jun\r")
+	chief.sees("Done.", 2*time.Second)
+	chief.types("/ban jun\r")
+	here.sees("This key is banned.", 2*time.Second)
+	there.sees("This key is banned.", 2*time.Second)
+	if strings.Contains(chief.screen.String(), "jun spam") {
+		t.Error("deleted message still shown")
+	}
+	connectWith(t, second, "jun", bad).sees("This key is banned.", 5*time.Second)
+
+	chief.types("/room dev\r")
+	chief.sees("  dev", 2*time.Second)
 }

@@ -44,8 +44,10 @@ func limited(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (s *Service) observe(err error) error {
-	if err == nil || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrNicknameTaken) || errors.Is(err, context.Canceled) {
-		return err
+	for _, expected := range []error{nil, store.ErrNotFound, store.ErrNicknameTaken, store.ErrRoomExists, context.Canceled} {
+		if errors.Is(err, expected) {
+			return err
+		}
 	}
 	s.metrics.DependencyErrors.WithLabelValues("postgres").Inc()
 	return err

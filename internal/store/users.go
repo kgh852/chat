@@ -67,8 +67,22 @@ func nicknameError(err error) error {
 	return err
 }
 
+func (s *Store) UserByNickname(ctx context.Context, nickname string) (User, error) {
+	u, err := scanUser(s.pool.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE lower(nickname) = lower($1)", nickname))
+	if err != nil {
+		return User{}, fmt.Errorf("find user: %w", err)
+	}
+	return u, nil
+}
+
 func (s *Store) SetBanned(ctx context.Context, id int64, banned bool) error {
-	_, err := s.pool.Exec(ctx, "UPDATE users SET banned_at = CASE WHEN $2 THEN now() END WHERE id = $1", id, banned)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "UPDATE users SET banned_at = CASE WHEN $2 THEN now() END WHERE id = $1", id, banned)
+		if err != nil || !banned {
+			return err
+		}
+		return notify(ctx, tx, Notice{Kind: NoticeBanned, User: id})
+	})
 	if err != nil {
 		return fmt.Errorf("set ban: %w", err)
 	}

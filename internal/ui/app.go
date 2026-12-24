@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"time"
@@ -25,6 +26,13 @@ type Chat interface {
 	Send(ctx context.Context, a chat.Account, roomID int64, body string) error
 	History(ctx context.Context, roomID, beforeID int64) ([]store.Message, error)
 	Rooms(ctx context.Context) ([]store.Room, error)
+	CreateRoom(ctx context.Context, a chat.Account, name string) error
+	DeleteLast(ctx context.Context, a chat.Account, roomID int64, nickname string, count int) error
+	Ban(ctx context.Context, a chat.Account, nickname string) error
+	Unban(ctx context.Context, a chat.Account, nickname string) error
+	Beat(ctx context.Context, a chat.Account, sessionID string, roomID int64) error
+	Leave(ctx context.Context, sessionID string) error
+	Online(ctx context.Context, roomID int64) ([]string, error)
 }
 
 type Feed interface {
@@ -48,6 +56,7 @@ type app struct {
 	chat      Chat
 	subscribe func(roomID int64) Feed
 	id        sshd.Identity
+	session   string
 
 	width, height int
 	stage         stage
@@ -67,6 +76,9 @@ type app struct {
 	arrived   []store.Message
 	loads     int
 	older     bool
+	unread    map[int64]int
+	online    []string
+	lastBeat  time.Time
 }
 
 type (
@@ -85,9 +97,10 @@ type (
 		err     error
 	}
 	historyLoaded struct {
-		feed Feed
-		page []store.Message
-		err  error
+		feed  Feed
+		page  []store.Message
+		rooms []store.Room
+		err   error
 	}
 	olderLoaded struct {
 		load int
@@ -107,7 +120,10 @@ func New(ctx context.Context, c Chat, subscribe func(roomID int64) Feed, id sshd
 	input.CharLimit = chat.MaxMessage
 	input.KeyMap.Paste.SetEnabled(false)
 	input.Focus()
-	return &app{ctx: ctx, chat: c, subscribe: subscribe, id: id, input: input, closeFeed: func() {}}
+	return &app{
+		ctx: ctx, chat: c, subscribe: subscribe, id: id, session: rand.Text(),
+		input: input, closeFeed: func() {}, unread: map[int64]int{},
+	}
 }
 
 func (a *app) Init() tea.Cmd {
@@ -144,6 +160,14 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 		return a.onHistory(msg)
 	case olderLoaded:
 		a.onOlder(msg)
+	case onlineLoaded:
+		if msg.room == a.room.ID && msg.err == nil {
+			a.online = msg.names
+		}
+	case presenceDue:
+		if a.stage == talking {
+			return tea.Batch(a.refreshPresence(), presenceTick())
+		}
 	case reloadNow:
 		if msg.feed == a.feed {
 			return a.reload()
@@ -216,14 +240,14 @@ func (a *app) onEntered(msg entered) tea.Cmd {
 	a.rooms, a.stage = msg.rooms, talking
 	a.input.Reset()
 	a.input.Prompt = "> "
-	return a.openRoom(msg.rooms[0])
+	context.AfterFunc(a.ctx, a.leave)
+	return tea.Batch(a.openRoom(msg.rooms[0]), presenceTick())
 }
 
 func (a *app) onFinished(msg finished) tea.Cmd {
 	a.busy = false
 	if errors.Is(msg.err, chat.ErrBanned) {
-		a.closeFeed()
-		a.stage = banned
+		a.throwOut()
 		return nil
 	}
 	if msg.err != nil {
@@ -238,6 +262,12 @@ func (a *app) onFinished(msg finished) tea.Cmd {
 	return nil
 }
 
+func (a *app) throwOut() {
+	a.closeFeed()
+	a.stage = banned
+	go a.leave()
+}
+
 func explain(err error) string {
 	switch {
 	case errors.Is(err, store.ErrNicknameTaken):
@@ -250,6 +280,16 @@ func explain(err error) string {
 		return "Too fast. Wait a few seconds."
 	case errors.Is(err, chat.ErrReadOnly):
 		return "Guests can only read."
+	case errors.Is(err, chat.ErrNotAdmin):
+		return "Only admins can do that."
+	case errors.Is(err, chat.ErrAdminBan):
+		return "Admins cannot be banned."
+	case errors.Is(err, chat.ErrRoomName):
+		return "Use 2 to 20 of a-z, 0-9 and -."
+	case errors.Is(err, store.ErrRoomExists):
+		return "That room already exists."
+	case errors.Is(err, store.ErrNotFound):
+		return "No such nickname."
 	default:
 		slog.Error("request failed", "error", err)
 		return "Something went wrong. Try again."

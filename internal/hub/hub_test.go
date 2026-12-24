@@ -107,11 +107,14 @@ func TestTwoHubsSeeTheMessage(t *testing.T) {
 	nothing(t, second)
 }
 
-func TestOtherRoomDoesNotGetTheMessage(t *testing.T) {
+func TestOtherRoomOnlyLearnsThatSomethingWasSaid(t *testing.T) {
 	w := setup(t)
 	sub := w.hub(t).Subscribe(w.room + 1)
-	w.say(t, "hi")
-	nothing(t, sub)
+	w.say(t, "secret")
+	e := next(t, sub)
+	if e.Kind != hub.MessagePosted || e.RoomID != w.room || e.UserID != w.user || e.Message.ID != 0 || e.Message.Body != "" {
+		t.Errorf("event = %+v", e)
+	}
 }
 
 func TestClosedSubscriptionGetsNothing(t *testing.T) {
@@ -234,4 +237,31 @@ func TestLateCommitIsDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.waitFor(t, lateID)
+}
+
+func TestModerationReachesEverySession(t *testing.T) {
+	w := setup(t)
+	here, elsewhere := w.hub(t).Subscribe(w.room), w.hub(t).Subscribe(w.room+1)
+	if _, err := w.st.DeleteLast(t.Context(), w.room, w.user, 1); err != nil {
+		t.Fatal(err)
+	}
+	if e := next(t, here); e.Kind != hub.MessagesGone {
+		t.Errorf("event = %+v", e)
+	}
+	if err := w.st.SetBanned(t.Context(), w.user, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []*hub.Subscription{here, elsewhere} {
+		if e := next(t, sub); e.Kind != hub.UserBanned || e.UserID != w.user {
+			t.Errorf("event = %+v", e)
+		}
+	}
+	if err := w.st.CreateRoom(t.Context(), "dev", w.user); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []*hub.Subscription{here, elsewhere} {
+		if e := next(t, sub); e.Kind != hub.RoomsChanged {
+			t.Errorf("event = %+v", e)
+		}
+	}
 }

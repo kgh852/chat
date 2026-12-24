@@ -32,6 +32,9 @@ type Notice struct {
 
 const (
 	NoticeMessage = "message"
+	NoticeGone    = "gone"
+	NoticeRooms   = "rooms"
+	NoticeBanned  = "banned"
 
 	messageQuery = `SELECT m.id, m.room_id, m.user_id, u.nickname, m.body, m.created_at
 		FROM messages m JOIN users u ON u.id = m.user_id
@@ -97,4 +100,22 @@ func (s *Store) messages(ctx context.Context, query string, args ...any) ([]Mess
 		return nil, fmt.Errorf("read messages: %w", err)
 	}
 	return found, nil
+}
+
+func (s *Store) DeleteLast(ctx context.Context, roomID, userID int64, count int) (int64, error) {
+	var deleted int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE messages SET body = '', deleted_at = now() WHERE id IN (
+			SELECT id FROM messages WHERE room_id = $1 AND user_id = $2 AND deleted_at IS NULL ORDER BY id DESC LIMIT $3)`,
+			roomID, userID, count)
+		if err != nil {
+			return err
+		}
+		deleted = tag.RowsAffected()
+		return notify(ctx, tx, Notice{Kind: NoticeGone, Room: roomID})
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete messages: %w", err)
+	}
+	return deleted, nil
 }
