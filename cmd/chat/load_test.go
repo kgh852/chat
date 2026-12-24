@@ -145,6 +145,7 @@ func TestLoad(t *testing.T) {
 	}
 	db := storetest.New(t)
 	st := db.Open(t)
+	db.Lobby(t)
 	key, err := config.NewHostKey()
 	if err != nil {
 		t.Fatal(err)
@@ -170,9 +171,11 @@ func TestLoad(t *testing.T) {
 	var inputs []io.Writer
 	for i := range loadSessions {
 		signer := newKey(t)
-		if _, err := st.CreateUser(t.Context(), gossh.FingerprintSHA256(signer.PublicKey()), fmt.Sprintf("user%03d", i)); err != nil {
+		user, err := st.CreateUser(t.Context(), gossh.FingerprintSHA256(signer.PublicKey()), fmt.Sprintf("user%03d", i))
+		if err != nil {
 			t.Fatal(err)
 		}
+		db.Join(t, storetest.LobbyID, user.ID)
 		out := io.Discard
 		if i < loadObservers {
 			o := &observer{screen: newDisplay(columns, rows), seen: map[string]time.Time{}}
@@ -180,7 +183,13 @@ func TestLoad(t *testing.T) {
 		}
 		inputs = append(inputs, openLoadSession(t, "127.0.0.1:"+sshPort, signer, columns, rows, out))
 	}
-	time.Sleep(3 * time.Second)
+	time.Sleep(time.Second)
+	for _, in := range inputs {
+		if _, err := io.WriteString(in, "\r"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(2 * time.Second)
 	settled, peak := residentMiB(metricsURL), 0.0
 
 	profiled := make(chan struct{})

@@ -1,7 +1,8 @@
 # Design
 
 Status: planning (2026-12-24). The owner chose Go with Wish and Bubble Tea and asked for the
-smallest possible pod permissions. Lines marked *proposal* are choices made while writing
+smallest possible pod permissions. Since v0.1.3 rooms are private and entered with a code, also
+the owner's choice. Lines marked *proposal* are choices made while writing
 this; they stand until the owner changes them.
 
 ## Intent
@@ -20,14 +21,15 @@ Given by the owner:
 
 ### Goals
 
-- From `ssh` to reading the room in one step; to the first message in two (pick a nickname).
+- From `ssh` to the own rooms in one step; a first visitor only picks a nickname.
+- A room and its name are invisible to everyone outside it.
 - Everyone sees a message at once, whichever pod they are connected to.
 - History survives restarts. A returning key gets the same nickname back.
 - Korean input and wide characters line up correctly.
 
 ### Non-goals for the first version
 
-Web client, direct messages, file transfer, threads, reactions, push notifications,
+Web client, public rooms, file transfer, threads, reactions, push notifications,
 end-to-end encryption. SSH encrypts the connection; the server can read messages.
 
 ### What would make it a failure
@@ -56,13 +58,17 @@ The room:
 ────────────────────────────────────────────────────────────────────
  rooms          │ 14:02  mina    안녕하세요            │ online 3
  > lobby        │ 14:02  guhyun  hello                 │ guhyun
-   dev       2  │ 14:03  * jun joined                  │ jun
-                │                                      │ mina
-                │                                      │
+   dev       2  │                                      │ jun
+ direct         │                                      │ mina
+   jun       1  │                                      │
 ────────────────────────────────────────────────────────────────────
  > type a message_
- enter send   tab switch room   pgup history   /help   ctrl+c quit
+ enter send   tab next room   esc list   pgup history   /help   ctrl+c quit
 ```
+
+The first screen after login is the list of own rooms and direct chats with their unread counts.
+`n` makes a room, `j` enters one with a code, `d` starts a direct chat. The keys also work while a
+Korean keyboard layout is active.
 
 Side columns collapse on narrow terminals: online list first, then rooms.
 
@@ -70,13 +76,15 @@ Side columns collapse on narrow terminals: online list first, then rooms.
 |---|---|
 | Account | SHA-256 fingerprint of the public key. Another key is another account. |
 | Nickname | Unique ignoring case, 2 to 16 characters from `a-z A-Z 0-9 _ -` and Hangul syllables. The SSH user name is only a prefilled suggestion. Can change once an hour. A name once used stays with its owner, so nobody else can take it and moderation by an old name still reaches the right person. |
-| No SSH key | Enters as a read-only guest and sees how to create a key with `ssh-keygen`. |
-| Rooms | Public. `lobby` exists from the start; only an admin creates more. |
-| History | Last 100 messages on entry, up to 500 on scroll. Deleted after 30 days. |
-| Admin | Fingerprints listed in env. `/room name`, `/delete nick [count]`, `/ban nick`, `/unban nick`. Everyone has `/nick name`. |
+| No SSH key | Sees only how to create a key with `ssh-keygen`. |
+| Rooms | Anyone makes one. Entered only with its invite code. Names need not be unique. |
+| Room owner | Whoever made the room. Shows or changes the code, removes people (which changes the code), deletes messages, deletes the room. When the owner leaves, the longest member takes over. |
+| Direct chat | Two people. Can be started only with someone who shares a room. After one leaves, the other cannot write until the chat is opened again. |
+| Unread | Kept per member in the database, so it survives a disconnect. A message counts as read when it is on the last screen of an open room. |
+| History | Last 100 messages on entry, up to 500 on scroll, including those from before joining. Deleted after 30 days, or within an hour when the room is deleted. |
+| Admin | Fingerprints listed in env. `/ban nick`, `/unban nick`, and `/delete nick [n]` in rooms they are in. Cannot see other rooms. |
 
-Moderation is in the first version because a public chat without it cannot be cleaned up
-except by editing the database.
+`/help` lists the commands. Why rooms are private: [ADR 0004](adr/0004-private-rooms.md).
 
 ## Approaches
 
@@ -132,7 +140,9 @@ flowchart LR
 1. The UI passes the text to `chat`, which checks ban and rate limit and cleans the text.
 2. One transaction inserts the row and sends `NOTIFY` with the message ID. The body is not in
    the payload, which Postgres caps at about 8000 bytes.
-3. Every pod reads the row once and puts it in a bounded buffer for each session in the room.
+3. Every pod reads the member list and the row once, and puts the message in a bounded buffer for
+   each member who has the room open. Members elsewhere only learn that something was said, and
+   sessions of anyone else learn nothing.
 4. A session whose buffer is full is marked behind and reloads from Postgres. A slow client
    never blocks the others.
 
@@ -145,14 +155,18 @@ lower ID can be committed after a higher one.
 
 ```sql
 users    (id, fingerprint UNIQUE, nickname, banned_at, created_at)
-rooms    (id, name UNIQUE, created_by, created_at)
+rooms    (id, name, created_by, invite_code UNIQUE, direct_a, direct_b, created_at, deleted_at)
+members  (room_id, user_id, joined_at, last_read_id)
 messages (id, room_id, user_id, body, send_key, created_at, deleted_at)
-presence (session_id, user_id, room_id, heartbeat_at)
+presence (session_id, user_id, room_id, heartbeat_at)   -- room_id is unused since v0.1.3
 ```
 
 - Unique index on `messages (user_id, send_key)`: resending after an error stores the message once.
 - `nicknames (nickname PRIMARY KEY, user_id)`: every name ever used, lower case, and its owner.
 - Unique index on `lower(nickname)`; index `messages (room_id, id)`.
+- Every query that reads or writes messages checks `members` itself. The UI is not the guard.
+- Limits on rooms and members are checked while the user and the room row are locked.
+- A direct chat is a room with `direct_a < direct_b`, unique per pair.
 - `presence` gives one online list across pods. Rows with an old heartbeat are ignored and
   removed, so a crashed pod does not leave ghosts.
 
@@ -192,11 +206,16 @@ presence (session_id, user_id, room_id, heartbeat_at)
 | Sessions per pod | 70, set by [measured memory](run.md#load) |
 | Time to finish the handshake | 60 s, so a first visitor can answer the host key question |
 | Messages per user | 5 per 5 s |
+| Wrong invite codes per user | 10 per 10 minutes. A code has 32^10 possibilities. |
+| New rooms and direct chats per user | 20 per hour |
+| Rooms per user | 5 owned, 20 joined |
+| Direct chats a user can open | 50 |
+| Members per room | 50 |
 | Message length | 500 characters, at least one of them visible |
 | Log lines with the same message | 5 per 10 s, then only a count |
 
 Anyone can make another key, so a ban stops a person only until they do. The new-account limit
-slows that down. Closing it fully needs invites.
+slows that down, and a new key starts without any room.
 
 IPs exist only in memory for these counters. They are neither stored nor logged; the logger also
 removes addresses from error texts.
@@ -300,10 +319,4 @@ Only the push job gets `packages: write`. No job can write to the repository.
 
 See the [plan](superpowers/plans/2026-12-24-chat-v1.md). One PR per task, every step runnable.
 
-## Open questions
-
-The plan goes ahead with the proposals above: open entry, and read-only without a key.
-
-1. Who is it for: visitors arriving from the portfolio, or a group who know each other? This
-   decides whether open entry is right or an invite is needed.
-2. Should people without an SSH key be able to write, or only read as proposed?
+Private rooms: [plan](superpowers/plans/2026-12-24-private-rooms.md).

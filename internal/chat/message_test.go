@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kgh852/chat/internal/chat"
-	"github.com/kgh852/chat/internal/store"
+	"github.com/kgh852/chat/internal/store/storetest"
 )
 
 func (f fixture) join(t *testing.T, n int, nickname string) chat.Account {
@@ -22,22 +22,18 @@ func (f fixture) join(t *testing.T, n int, nickname string) chat.Account {
 	return a
 }
 
-func (f fixture) lobby(t *testing.T) store.Room {
+func (f fixture) resident(t *testing.T, n int, nickname string) chat.Account {
 	t.Helper()
-	rooms, err := f.Rooms(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rooms) != 1 || rooms[0].Name != "lobby" {
-		t.Fatalf("rooms = %+v", rooms)
-	}
-	return rooms[0]
+	a := f.join(t, n, nickname)
+	f.db.Lobby(t)
+	f.db.Join(t, storetest.LobbyID, a.UserID)
+	return a
 }
 
 func TestSendRules(t *testing.T) {
 	f := setup(t)
-	room := f.lobby(t).ID
-	mina := f.join(t, 1, "mina")
+	room := int64(storetest.LobbyID)
+	mina := f.resident(t, 1, "mina")
 
 	if err := f.Send(t.Context(), chat.Account{Guest: true}, room, "", "hi"); !errors.Is(err, chat.ErrReadOnly) {
 		t.Errorf("guest: %v", err)
@@ -59,7 +55,7 @@ func TestSendRules(t *testing.T) {
 	if err := f.Send(t.Context(), mina, room, "", "hi"); err != nil {
 		t.Errorf("after a pause: %v", err)
 	}
-	history, err := f.History(t.Context(), room, 0)
+	history, err := f.History(t.Context(), mina, room, 0)
 	if err != nil || len(history) != 6 {
 		t.Fatalf("%d messages, %v", len(history), err)
 	}
@@ -70,11 +66,11 @@ func TestSendRules(t *testing.T) {
 
 func TestBannedCannotLoginOrSend(t *testing.T) {
 	f := setup(t)
-	mina := f.join(t, 1, "mina")
+	mina := f.resident(t, 1, "mina")
 	if err := f.store.SetBanned(t.Context(), mina.UserID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Send(t.Context(), mina, f.lobby(t).ID, "", "hi"); !errors.Is(err, chat.ErrBanned) {
+	if err := f.Send(t.Context(), mina, storetest.LobbyID, "", "hi"); !errors.Is(err, chat.ErrBanned) {
 		t.Errorf("send: %v", err)
 	}
 	if _, err := f.Login(t.Context(), person(1)); !errors.Is(err, chat.ErrBanned) {
@@ -87,7 +83,7 @@ func TestBannedCannotLoginOrSend(t *testing.T) {
 
 func TestHistoryPages(t *testing.T) {
 	f := setup(t)
-	room, mina := f.lobby(t).ID, f.join(t, 1, "mina")
+	room, mina := int64(storetest.LobbyID), f.resident(t, 1, "mina")
 	for i := range 250 {
 		if _, err := f.store.InsertMessage(t.Context(), room, mina.UserID, "", fmt.Sprint(i)); err != nil {
 			t.Fatal(err)
@@ -95,7 +91,7 @@ func TestHistoryPages(t *testing.T) {
 	}
 	next, before := 250, int64(0)
 	for _, size := range []int{100, 100, 50, 0} {
-		page, err := f.History(t.Context(), room, before)
+		page, err := f.History(t.Context(), mina, room, before)
 		if err != nil || len(page) != size {
 			t.Fatalf("page of %d, want %d: %v", len(page), size, err)
 		}
@@ -113,7 +109,7 @@ func TestHistoryPages(t *testing.T) {
 
 func TestSendWhilePostgresIsDown(t *testing.T) {
 	f := setup(t)
-	room, mina := f.lobby(t).ID, f.join(t, 1, "mina")
+	room, mina := int64(storetest.LobbyID), f.resident(t, 1, "mina")
 	f.db.Block(t)
 	started := time.Now()
 	if err := f.Send(t.Context(), mina, room, "", "lost"); err == nil {
@@ -134,7 +130,7 @@ func TestSendWhilePostgresIsDown(t *testing.T) {
 
 func TestResendIsStoredOnce(t *testing.T) {
 	f := setup(t)
-	mina, jun := f.join(t, 1, "mina"), f.join(t, 2, "jun")
+	mina, jun := f.resident(t, 1, "mina"), f.resident(t, 2, "jun")
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -147,7 +143,7 @@ func TestResendIsStoredOnce(t *testing.T) {
 	if err := f.Send(t.Context(), jun, 1, "key", "hello from jun"); err != nil {
 		t.Fatal(err)
 	}
-	if got := bodies(t, f); len(got) != 2 {
+	if got := bodies(t, f, jun); len(got) != 2 {
 		t.Errorf("stored %q", got)
 	}
 	if err := f.store.SetBanned(t.Context(), mina.UserID, true); err != nil {
@@ -161,7 +157,7 @@ func TestResendIsStoredOnce(t *testing.T) {
 
 func TestInvisibleMessagesAreEmpty(t *testing.T) {
 	f := setup(t)
-	mina := f.join(t, 1, "mina")
+	mina := f.resident(t, 1, "mina")
 	for _, body := range []string{"\u3164", "\u2800 \u2800", "\u115f\u1160", "\u200d", "\ufe0f", "\u00a0"} {
 		if err := f.Send(t.Context(), mina, 1, "", body); !errors.Is(err, chat.ErrEmpty) {
 			t.Errorf("%+q: %v", body, err)

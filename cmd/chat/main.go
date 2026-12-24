@@ -83,7 +83,7 @@ func serve(ctx context.Context, getenv func(string) string, out io.Writer, limit
 	service := chat.New(st, cfg.AdminFingerprints, time.Now, metrics)
 	go sweepHourly(hubCtx, service, cfg.MessageRetention)
 	screen := func(ctx context.Context, id sshd.Identity) tea.Model {
-		return ui.New(ctx, service, func(roomID int64) ui.Feed { return events.Subscribe(roomID) }, id)
+		return ui.New(ctx, service, func(userID, roomID int64) ui.Feed { return events.Subscribe(userID, roomID) }, id)
 	}
 	sshServer, err := sshd.New(cfg.HostKeyPEM, limits, screen, metrics)
 	if err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"strconv"
 
 	"github.com/kgh852/chat/internal/sshd"
 	"github.com/kgh852/chat/internal/store"
@@ -95,7 +94,7 @@ func (s *Service) Rename(ctx context.Context, a Account, nickname string) (Accou
 	if err != nil {
 		return a, err
 	}
-	refund, ok := s.renames.take(strconv.FormatInt(a.UserID, 10))
+	refund, ok := s.renames.take(a.key())
 	if !ok {
 		return a, ErrRenamedRecently
 	}

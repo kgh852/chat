@@ -29,7 +29,9 @@ type fakeChat struct {
 	keys     []string
 	rooms    []store.Room
 	history  []store.Message
-	online   []string
+	people   []store.Person
+	created  store.Room
+	actErr   error
 	done     []string
 	left     chan struct{}
 }
@@ -38,11 +40,60 @@ func (f *fakeChat) act(what string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.done = append(f.done, what)
-	return f.sendErr
+	return f.actErr
 }
 
-func (f *fakeChat) CreateRoom(_ context.Context, _ chat.Account, name string) error {
-	return f.act("room " + name)
+func (f *fakeChat) add(what string) (int64, error) {
+	if err := f.act(what); err != nil {
+		return 0, err
+	}
+	f.with(func() { f.rooms = append(f.rooms, f.created) })
+	return f.created.ID, nil
+}
+
+func (f *fakeChat) CreateRoom(_ context.Context, _ chat.Account, name string) (int64, string, error) {
+	id, err := f.add("create " + name)
+	return id, "AAAA-BBBB-CC", err
+}
+
+func (f *fakeChat) JoinRoom(_ context.Context, _ chat.Account, code string) (int64, error) {
+	return f.add("join " + code)
+}
+
+func (f *fakeChat) OpenDirect(_ context.Context, _ chat.Account, nickname string) (int64, error) {
+	return f.add("dm " + nickname)
+}
+
+func (f *fakeChat) InviteCode(_ context.Context, _ chat.Account, roomID int64) (string, error) {
+	return "AAAA-BBBB-CC", f.act(fmt.Sprintf("invite %d", roomID))
+}
+
+func (f *fakeChat) RenewCode(_ context.Context, _ chat.Account, roomID int64) (string, error) {
+	return "NEWW-BBBB-CC", f.act(fmt.Sprintf("renew %d", roomID))
+}
+
+func (f *fakeChat) Kick(_ context.Context, _ chat.Account, roomID int64, nickname string) (string, error) {
+	return "NEWW-BBBB-CC", f.act(fmt.Sprintf("kick %d %s", roomID, nickname))
+}
+
+func (f *fakeChat) LeaveRoom(_ context.Context, _ chat.Account, roomID int64) error {
+	return f.drop(fmt.Sprintf("leave %d", roomID), roomID)
+}
+
+func (f *fakeChat) CloseRoom(_ context.Context, _ chat.Account, roomID int64) error {
+	return f.drop(fmt.Sprintf("close %d", roomID), roomID)
+}
+
+func (f *fakeChat) drop(what string, roomID int64) error {
+	if err := f.act(what); err != nil {
+		return err
+	}
+	f.with(func() { f.rooms = slices.DeleteFunc(f.rooms, func(r store.Room) bool { return r.ID == roomID }) })
+	return nil
+}
+
+func (f *fakeChat) MarkRead(_ context.Context, _ chat.Account, roomID, messageID int64) error {
+	return f.act(fmt.Sprintf("read %d %d", roomID, messageID))
 }
 
 func (f *fakeChat) DeleteLast(_ context.Context, _ chat.Account, roomID int64, nickname string, count int) error {
@@ -57,14 +108,14 @@ func (f *fakeChat) Unban(_ context.Context, _ chat.Account, nickname string) err
 	return f.act("unban " + nickname)
 }
 
-func (f *fakeChat) Beat(_ context.Context, a chat.Account, _ string, roomID int64) error {
-	return f.act(fmt.Sprintf("beat %s %d", a.Nickname, roomID))
+func (f *fakeChat) Beat(_ context.Context, a chat.Account, _ string) error {
+	return f.act("beat " + a.Nickname)
 }
 
-func (f *fakeChat) Online(context.Context, int64) ([]string, error) {
+func (f *fakeChat) People(context.Context, chat.Account, int64) ([]store.Person, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.online, nil
+	return f.people, nil
 }
 
 func (f *fakeChat) Leave(context.Context, string) error {
@@ -117,7 +168,7 @@ func (f *fakeChat) Send(_ context.Context, _ chat.Account, _ int64, key, body st
 	return nil
 }
 
-func (f *fakeChat) History(_ context.Context, _, beforeID int64) ([]store.Message, error) {
+func (f *fakeChat) History(_ context.Context, _ chat.Account, _, beforeID int64) ([]store.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var page []store.Message
@@ -129,7 +180,7 @@ func (f *fakeChat) History(_ context.Context, _, beforeID int64) ([]store.Messag
 	return page[max(len(page)-100, 0):], nil
 }
 
-func (f *fakeChat) Rooms(context.Context) ([]store.Room, error) {
+func (f *fakeChat) Rooms(context.Context, chat.Account) ([]store.Room, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.rooms), nil
@@ -150,6 +201,8 @@ func (f *fakeFeed) Behind() bool {
 
 func (f *fakeFeed) Close() {}
 
+type roomFeed struct{ *fakeFeed }
+
 type driver struct {
 	t      *testing.T
 	chat   *fakeChat
@@ -166,9 +219,9 @@ func message(id int64, nickname, body string) store.Message {
 
 func newDriver(t *testing.T, f *fakeChat) *driver {
 	t.Helper()
-	f.rooms = append([]store.Room{{ID: 1, Name: "lobby"}}, f.rooms...)
+	f.rooms = append([]store.Room{{ID: 1, Name: "lobby", OwnerID: 9, Owner: "boss"}}, f.rooms...)
 	feed := &fakeFeed{events: make(chan hub.Event, 1000)}
-	subscribe := func(int64) Feed { return feed }
+	subscribe := func(int64, int64) Feed { return &roomFeed{feed} }
 	d := &driver{t: t, chat: f, feed: feed, queue: make(chan tea.Msg, 1000)}
 	d.model = New(t.Context(), f, subscribe, sshd.Identity{Fingerprint: "SHA256:x", LoginName: "mina"})
 	d.run(d.model.Init())
@@ -178,15 +231,28 @@ func newDriver(t *testing.T, f *fakeChat) *driver {
 
 func inRoom(t *testing.T, f *fakeChat) *driver {
 	t.Helper()
-	if !f.account.Guest {
-		f.account = chat.Account{UserID: 1, Nickname: "mina", Admin: f.account.Admin}
-	}
-	d := newDriver(t, f)
+	d := atHome(t, f)
+	d.press(tea.KeyEnter)
 	d.until("room opened", func() bool { return d.shows("# lobby") })
 	if n := len(f.history); n > 0 {
 		d.until("history shown", func() bool { return d.shows(f.history[n-1].Body) })
 	}
 	return d
+}
+
+func atHome(t *testing.T, f *fakeChat) *driver {
+	t.Helper()
+	f.account = chat.Account{UserID: 1, Nickname: "mina", Admin: f.account.Admin}
+	d := newDriver(t, f)
+	d.until("room list", func() bool { return d.shows("make a room") })
+	d.settle()
+	return d
+}
+
+func (d *driver) say(line string) {
+	d.t.Helper()
+	d.typeText(line)
+	d.press(tea.KeyEnter)
 }
 
 func (d *driver) run(cmd tea.Cmd) {

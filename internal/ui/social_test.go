@@ -67,57 +67,56 @@ func TestMissedBanIsFoundOnReload(t *testing.T) {
 	d.until("removed", func() bool { return d.shows("This key is banned.") })
 }
 
-func TestOnlineList(t *testing.T) {
-	f := &fakeChat{online: []string{"jun", "mina"}}
-	d := inRoom(t, f)
-	d.until("listed", func() bool { return d.shows("online 2") && d.shows("│jun") })
-	if !f.did("beat mina 1") {
-		t.Error("no heartbeat")
-	}
+func TestPeopleList(t *testing.T) {
+	d := inRoom(t, &fakeChat{people: []store.Person{{Nickname: "jun", Online: true}, {Nickname: "sol"}}})
+	d.until("listed", func() bool { return d.shows("online 1/2") && d.shows("│jun") && d.shows("│sol") })
 }
 
-func TestGuestIsNotListed(t *testing.T) {
-	f := &fakeChat{account: chat.Account{Guest: true}, online: []string{"jun"}}
-	d := inRoom(t, f)
-	d.until("list shown", func() bool { return d.shows("online 1") })
-	if f.did("beat  1") {
-		t.Error("guest sent a heartbeat")
-	}
-}
-
-func TestAdminCommands(t *testing.T) {
+func TestCommands(t *testing.T) {
 	f := &fakeChat{account: chat.Account{Admin: true}}
 	d := inRoom(t, f)
-	for typed, want := range map[string]string{
-		"/room dev": "room dev", "/delete jun": "delete 1 jun 1", "/delete jun 7": "delete 1 jun 7",
-		"/ban jun": "ban jun", "/unban jun": "unban jun",
+	for _, c := range []struct{ typed, want, notice string }{
+		{"/delete jun", "delete 1 jun 1", "Done."}, {"/delete jun 7", "delete 1 jun 7", "Done."},
+		{"/ban jun", "ban jun", "Done."}, {"/unban jun", "unban jun", "Done."},
+		{"/invite", "invite 1", "Invite code: AAAA-BBBB-CC"}, {"/invite new", "renew 1", "Invite code: NEWW-BBBB-CC"},
+		{"/kick jun", "kick 1 jun", "New invite code: NEWW-BBBB-CC"},
 	} {
-		d.typeText(typed)
-		d.press(tea.KeyEnter)
-		d.until(want, func() bool { return f.did(want) && d.shows("Done.") })
+		d.say(c.typed)
+		d.until(c.want, func() bool { return f.did(c.want) && d.shows(c.notice) })
 	}
 	for typed, want := range map[string]string{
-		"/ban": "Usage: /ban nick", "/delete jun x": "Usage: /delete nick [count]", "/nick a b": "Usage: /nick name",
+		"/ban": "Usage: /ban nick", "/delete jun x": "Usage: /delete nick [n]", "/nick a b": "Usage: /nick name",
+		"/new": "Usage: /new name", "/join": "Usage: /join code", "/dm": "Usage: /dm nick", "/kick": "Usage: /kick nick",
+		"/close": "Usage: /close lobby", "/close dev": "Usage: /close lobby", "/leave now": "Usage: /leave",
 	} {
 		d.model.(*app).input.Reset()
-		d.typeText(typed)
-		d.press(tea.KeyEnter)
+		d.say(typed)
 		d.until(want, func() bool { return d.shows(want) })
 	}
+	if f.did("close 1") || f.did("leave 1") {
+		t.Error("left or closed by a mistyped command")
+	}
 	d.model.(*app).input.Reset()
-	d.typeText("/help")
-	d.press(tea.KeyEnter)
+	d.say("/help")
 	d.until("admin help", func() bool { return d.shows("/ban nick") })
 }
 
 func TestModerationErrorsAreExplained(t *testing.T) {
 	for err, want := range map[error]string{
-		chat.ErrNotAdmin:    "Only admins can do that.",
-		chat.ErrAdminBan:    "Admins cannot be banned.",
-		chat.ErrRoomName:    "Use 2 to 20 of a-z, 0-9 and -.",
-		store.ErrRoomExists: "That room already exists.",
-		store.ErrNotFound:   "No such nickname.",
-		errors.New("other"): "Something went wrong. Try again.",
+		chat.ErrNotAdmin:        "Only admins can do that.",
+		chat.ErrAdminBan:        "Admins cannot be banned.",
+		chat.ErrRoomName:        "Use 1 to 20 characters.",
+		chat.ErrMakingFast:      "Too many new rooms. Try again in an hour.",
+		chat.ErrTooManyTries:    "Too many wrong codes. Try again in 10 minutes.",
+		store.ErrBadCode:        "No room has that code.",
+		store.ErrRoomFull:       "That room is full.",
+		store.ErrTooManyRooms:   "You have too many rooms. Leave one first.",
+		store.ErrTooManyDirects: "You have too many direct chats. Leave one first.",
+		store.ErrNotOwner:       "Only the room owner can do that.",
+		store.ErrNotMember:      "You are no longer in that room.",
+		store.ErrAlone:          "They left this chat. Use /dm to invite them again.",
+		store.ErrNotFound:       "Nobody you share a room with has that nickname.",
+		errors.New("other"):     "Something went wrong. Try again.",
 	} {
 		if got := explain(err); got != want {
 			t.Errorf("%v: %q", err, got)

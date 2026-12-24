@@ -43,20 +43,6 @@ func TestSendingClearsTheInput(t *testing.T) {
 	}
 }
 
-func TestGuestIsReadOnly(t *testing.T) {
-	f := &fakeChat{account: chat.Account{Guest: true}, history: numbered(1)}
-	d := inRoom(t, f)
-	if !d.shows("Read-only. Create a key with: ssh-keygen -t ed25519") {
-		t.Errorf("screen:\n%s", d.screen())
-	}
-	d.typeText("zzz")
-	d.press(tea.KeyEnter)
-	d.settle()
-	if len(f.sentSoFar()) != 0 || d.shows("zzz") {
-		t.Error("guest could type")
-	}
-}
-
 func TestPasteWithNewlinesIsOneMessage(t *testing.T) {
 	f := &fakeChat{}
 	d := inRoom(t, f)
@@ -183,7 +169,14 @@ func TestSizes(t *testing.T) {
 	naming.until("form", func() bool { return naming.shows("Pick a nickname") })
 	room := inRoom(t, &fakeChat{history: mixed})
 	room.typeText("긴 입력입니다 그리고 더 길게 씁니다")
-	for _, d := range []*driver{naming, room} {
+	home := atHome(t, &fakeChat{rooms: []store.Room{{ID: 2, Name: strings.Repeat("방", 20), Unread: 120}, {ID: 3, Name: "jun", Direct: true}}})
+	asking := atHome(t, &fakeChat{})
+	asking.typeText("j긴 코드")
+	helping := inRoom(t, &fakeChat{})
+	helping.say("/help")
+	keyless := newDriver(t, &fakeChat{account: chat.Account{Guest: true}})
+	keyless.until("keyless", func() bool { return keyless.shows("ssh-keygen") })
+	for _, d := range []*driver{naming, room, home, asking, helping, keyless} {
 		for width := 1; width <= 120; width++ {
 			for height := 1; height <= 40; height++ {
 				d.do(tea.WindowSizeMsg{Width: width, Height: height})
@@ -231,12 +224,18 @@ func TestLeavingClosesTheFeed(t *testing.T) {
 	closed := make(chan struct{})
 	ctx, cancel := context.WithCancel(t.Context())
 	f := &fakeChat{account: chat.Account{UserID: 1, Nickname: "mina"}, rooms: []store.Room{{ID: 1, Name: "lobby"}}, left: make(chan struct{})}
-	subscribe := func(int64) Feed { return closingFeed{closed} }
+	subscribe := func(_, roomID int64) Feed {
+		if roomID == 0 {
+			return closingFeed{make(chan struct{})}
+		}
+		return closingFeed{closed}
+	}
 	d := &driver{t: t, chat: f, queue: make(chan tea.Msg, 10)}
 	d.model = New(ctx, f, subscribe, sshd.Identity{Fingerprint: "x"})
 	d.run(d.model.Init())
 	d.do(tea.WindowSizeMsg{Width: 80, Height: 24})
-	d.until("room", func() bool { return d.shows("# lobby") })
+	d.until("list", func() bool { return d.shows("lobby") })
+	d.press(tea.KeyEnter)
 	cancel()
 	<-closed
 	<-f.left

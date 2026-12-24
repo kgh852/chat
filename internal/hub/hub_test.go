@@ -28,15 +28,13 @@ func setup(t *testing.T) world {
 	t.Helper()
 	db := storetest.New(t)
 	st := db.Open(t)
-	rooms, err := st.Rooms(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
 	user, err := st.CreateUser(t.Context(), "a", "mina")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return world{db, st, rooms[0].ID, user.ID}
+	db.Lobby(t)
+	db.Join(t, storetest.LobbyID, user.ID)
+	return world{db, st, storetest.LobbyID, user.ID}
 }
 
 func (w world) hub(t *testing.T) *hub.Hub {
@@ -91,7 +89,7 @@ func nothing(t *testing.T, sub *hub.Subscription) {
 
 func TestTwoHubsSeeTheMessage(t *testing.T) {
 	w := setup(t)
-	first, second := w.hub(t).Subscribe(w.room), w.hub(t).Subscribe(w.room)
+	first, second := w.hub(t).Subscribe(w.user, w.room), w.hub(t).Subscribe(w.user, w.room)
 	started := time.Now()
 	sent := w.say(t, "안녕")
 	for _, sub := range []*hub.Subscription{first, second} {
@@ -109,7 +107,7 @@ func TestTwoHubsSeeTheMessage(t *testing.T) {
 
 func TestOtherRoomOnlyLearnsThatSomethingWasSaid(t *testing.T) {
 	w := setup(t)
-	sub := w.hub(t).Subscribe(w.room + 1)
+	sub := w.hub(t).Subscribe(w.user, w.room+1)
 	w.say(t, "secret")
 	e := next(t, sub)
 	if e.Kind != hub.MessagePosted || e.RoomID != w.room || e.UserID != w.user || e.Message.ID != 0 || e.Message.Body != "" {
@@ -119,7 +117,7 @@ func TestOtherRoomOnlyLearnsThatSomethingWasSaid(t *testing.T) {
 
 func TestClosedSubscriptionGetsNothing(t *testing.T) {
 	w := setup(t)
-	sub := w.hub(t).Subscribe(w.room)
+	sub := w.hub(t).Subscribe(w.user, w.room)
 	sub.Close()
 	sub.Close()
 	w.say(t, "hi")
@@ -129,7 +127,7 @@ func TestClosedSubscriptionGetsNothing(t *testing.T) {
 func TestSlowSubscriberDoesNotBlock(t *testing.T) {
 	w := setup(t)
 	h := w.hub(t)
-	slow, fast := h.Subscribe(w.room), h.Subscribe(w.room)
+	slow, fast := h.Subscribe(w.user, w.room), h.Subscribe(w.user, w.room)
 	go func() {
 		for i := range 1000 {
 			_, _ = w.st.InsertMessage(context.Background(), w.room, w.user, "", fmt.Sprint(i))
@@ -159,7 +157,7 @@ type view struct {
 
 func (v *view) reload(t *testing.T) {
 	t.Helper()
-	page, err := v.w.st.MessagesBefore(t.Context(), v.w.room, 0, 100)
+	page, err := v.w.st.MessagesBefore(t.Context(), v.w.user, v.w.room, 0, 100)
 	if err != nil {
 		return
 	}
@@ -198,7 +196,7 @@ func (v *view) waitFor(t *testing.T, want ...int64) {
 
 func TestReconnectLosesNothing(t *testing.T) {
 	w := setup(t)
-	v := &view{w: w, sub: w.hub(t).Subscribe(w.room)}
+	v := &view{w: w, sub: w.hub(t).Subscribe(w.user, w.room)}
 	w.db.DropConnections(t)
 	var want []int64
 	for i := range 5 {
@@ -210,7 +208,7 @@ func TestReconnectLosesNothing(t *testing.T) {
 
 func TestLateCommitIsDelivered(t *testing.T) {
 	w := setup(t)
-	v := &view{w: w, sub: w.hub(t).Subscribe(w.room)}
+	v := &view{w: w, sub: w.hub(t).Subscribe(w.user, w.room)}
 	conn, err := pgx.Connect(t.Context(), w.db.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +239,7 @@ func TestLateCommitIsDelivered(t *testing.T) {
 
 func TestModerationReachesEverySession(t *testing.T) {
 	w := setup(t)
-	here, elsewhere := w.hub(t).Subscribe(w.room), w.hub(t).Subscribe(w.room+1)
+	here, elsewhere := w.hub(t).Subscribe(w.user, w.room), w.hub(t).Subscribe(w.user, w.room+1)
 	if _, err := w.st.DeleteLast(t.Context(), w.room, w.user, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -256,12 +254,39 @@ func TestModerationReachesEverySession(t *testing.T) {
 			t.Errorf("event = %+v", e)
 		}
 	}
-	if err := w.st.CreateRoom(t.Context(), "dev", w.user); err != nil {
+}
+
+func TestStrangersLearnNothing(t *testing.T) {
+	w := setup(t)
+	stranger, err := w.st.CreateUser(t.Context(), "b", "stranger")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, sub := range []*hub.Subscription{here, elsewhere} {
-		if e := next(t, sub); e.Kind != hub.RoomsChanged {
-			t.Errorf("event = %+v", e)
-		}
+	h := w.hub(t)
+	elsewhere, sameRoom := h.Subscribe(stranger.ID, 0), h.Subscribe(stranger.ID, w.room)
+	w.say(t, "secret")
+	nothing(t, elsewhere)
+	nothing(t, sameRoom)
+}
+
+func TestRemovedMemberStopsReceiving(t *testing.T) {
+	w := setup(t)
+	jun, err := w.st.CreateUser(t.Context(), "b", "jun")
+	if err != nil {
+		t.Fatal(err)
 	}
+	w.db.Join(t, w.room, jun.ID)
+	h := w.hub(t)
+	left, stays := h.Subscribe(jun.ID, w.room), h.Subscribe(w.user, w.room)
+	if err := w.st.LeaveRoom(t.Context(), jun.ID, w.room); err != nil {
+		t.Fatal(err)
+	}
+	if e := next(t, left); e.Kind != hub.RoomsChanged {
+		t.Errorf("event = %+v", e)
+	}
+	w.say(t, "after")
+	if e := next(t, stays); e.Kind != hub.MessagePosted || e.Message.Body != "after" {
+		t.Errorf("event = %+v", e)
+	}
+	nothing(t, left)
 }

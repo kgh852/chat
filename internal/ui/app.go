@@ -25,15 +25,23 @@ type Chat interface {
 	Register(ctx context.Context, id sshd.Identity, nickname string) (chat.Account, error)
 	Rename(ctx context.Context, a chat.Account, nickname string) (chat.Account, error)
 	Send(ctx context.Context, a chat.Account, roomID int64, key, body string) error
-	History(ctx context.Context, roomID, beforeID int64) ([]store.Message, error)
-	Rooms(ctx context.Context) ([]store.Room, error)
-	CreateRoom(ctx context.Context, a chat.Account, name string) error
+	History(ctx context.Context, a chat.Account, roomID, beforeID int64) ([]store.Message, error)
+	Rooms(ctx context.Context, a chat.Account) ([]store.Room, error)
+	CreateRoom(ctx context.Context, a chat.Account, name string) (id int64, code string, err error)
+	JoinRoom(ctx context.Context, a chat.Account, code string) (int64, error)
+	OpenDirect(ctx context.Context, a chat.Account, nickname string) (int64, error)
+	InviteCode(ctx context.Context, a chat.Account, roomID int64) (string, error)
+	RenewCode(ctx context.Context, a chat.Account, roomID int64) (string, error)
+	Kick(ctx context.Context, a chat.Account, roomID int64, nickname string) (code string, err error)
+	LeaveRoom(ctx context.Context, a chat.Account, roomID int64) error
+	CloseRoom(ctx context.Context, a chat.Account, roomID int64) error
+	MarkRead(ctx context.Context, a chat.Account, roomID, messageID int64) error
 	DeleteLast(ctx context.Context, a chat.Account, roomID int64, nickname string, count int) error
 	Ban(ctx context.Context, a chat.Account, nickname string) error
 	Unban(ctx context.Context, a chat.Account, nickname string) error
-	Beat(ctx context.Context, a chat.Account, sessionID string, roomID int64) error
+	Beat(ctx context.Context, a chat.Account, sessionID string) error
 	Leave(ctx context.Context, sessionID string) error
-	Online(ctx context.Context, roomID int64) ([]string, error)
+	People(ctx context.Context, a chat.Account, roomID int64) ([]store.Person, error)
 }
 
 type Feed interface {
@@ -42,12 +50,15 @@ type Feed interface {
 	Close()
 }
 
+type Subscribe func(userID, roomID int64) Feed
+
 type stage int
 
 const (
 	connecting stage = iota
 	failed
 	naming
+	keyless
 	talking
 	banned
 )
@@ -61,7 +72,7 @@ type draft struct {
 type app struct {
 	ctx       context.Context
 	chat      Chat
-	subscribe func(roomID int64) Feed
+	subscribe Subscribe
 	id        sshd.Identity
 	session   string
 
@@ -72,8 +83,12 @@ type app struct {
 	notice        string
 	busy          bool
 	draft         draft
+	question      question
+	helping       bool
+	texts         map[int64]string
 
 	rooms     []store.Room
+	pick      int
 	room      store.Room
 	feed      Feed
 	feedCtx   context.Context
@@ -86,8 +101,10 @@ type app struct {
 	arrived   []store.Message
 	loads     int
 	older     bool
-	unread    map[int64]int
-	online    []string
+	touched   map[int64]bool
+	unsaved   map[int64]int64
+	saved     map[int64]int64
+	people    []store.Person
 	lastBeat  time.Time
 }
 
@@ -101,15 +118,20 @@ type (
 		err   error
 	}
 	finished struct {
+		from    int64
 		typed   string
 		account *chat.Account
 		notice  string
+		open    int64
+		rooms   []store.Room
+		exit    bool
 		err     error
 	}
 	historyLoaded struct {
 		feed  Feed
 		page  []store.Message
 		rooms []store.Room
+		read  map[int64]int64
 		err   error
 	}
 	olderLoaded struct {
@@ -124,7 +146,7 @@ type (
 	reloadNow struct{ feed Feed }
 )
 
-func New(ctx context.Context, c Chat, subscribe func(roomID int64) Feed, id sshd.Identity) tea.Model {
+func New(ctx context.Context, c Chat, subscribe Subscribe, id sshd.Identity) tea.Model {
 	input := textinput.New()
 	input.SetVirtualCursor(false)
 	input.CharLimit = chat.MaxMessage
@@ -132,7 +154,8 @@ func New(ctx context.Context, c Chat, subscribe func(roomID int64) Feed, id sshd
 	input.Focus()
 	return &app{
 		ctx: ctx, chat: c, subscribe: subscribe, id: id, session: rand.Text(),
-		input: input, closeFeed: func() {}, reading: make(chan struct{}, 1), unread: map[int64]int{},
+		input: input, closeFeed: func() {}, reading: make(chan struct{}, 1), texts: map[int64]string{},
+		touched: map[int64]bool{}, unsaved: map[int64]int64{}, saved: map[int64]int64{},
 	}
 }
 
@@ -170,13 +193,18 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 		return a.onHistory(msg)
 	case olderLoaded:
 		a.onOlder(msg)
-	case onlineLoaded:
-		if msg.room == a.room.ID && msg.err == nil {
-			a.online = msg.names
+	case peopleLoaded:
+		if msg.beaten {
+			a.lastBeat = time.Now()
 		}
+		if msg.room == a.room.ID && msg.err == nil {
+			a.people = msg.people
+		}
+	case readSaved:
+		a.onReadSaved(msg.read)
 	case presenceDue:
 		if a.stage == talking {
-			return tea.Batch(a.refreshPresence(), presenceTick())
+			return tea.Batch(a.saveSoon(), a.refreshPresence(), presenceTick())
 		}
 	case reloadNow:
 		if msg.feed == a.feed {
@@ -188,11 +216,15 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 
 func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 	if msg.String() == "ctrl+c" {
-		return tea.Quit
+		return a.quit()
 	}
 	switch a.stage {
 	case banned:
 		return tea.Quit
+	case keyless:
+		if msg.String() == "enter" {
+			return tea.Quit
+		}
 	case failed:
 		if msg.String() == "enter" {
 			a.stage = connecting
@@ -205,13 +237,26 @@ func (a *app) key(msg tea.KeyPressMsg) tea.Cmd {
 		a.notice = ""
 		return a.edit(msg)
 	case talking:
-		return a.roomKey(msg)
+		return a.talkKey(msg)
 	}
 	return nil
 }
 
+func (a *app) talkKey(msg tea.KeyPressMsg) tea.Cmd {
+	if a.helping {
+		a.helping = false
+		if msg.String() == "esc" {
+			return nil
+		}
+	}
+	if a.atHome() {
+		return a.homeKey(msg)
+	}
+	return a.roomKey(msg)
+}
+
 func (a *app) edit(msg tea.Msg) tea.Cmd {
-	if a.stage != naming && (a.stage != talking || a.account.Guest) {
+	if a.stage != naming && (a.stage != talking || a.atHome() && !a.asking()) {
 		return nil
 	}
 	var cmd tea.Cmd
@@ -222,6 +267,8 @@ func (a *app) edit(msg tea.Msg) tea.Cmd {
 func (a *app) onLogin(msg loggedIn) tea.Cmd {
 	a.busy = false
 	switch {
+	case msg.err == nil && msg.account.Guest:
+		a.stage = keyless
 	case msg.err == nil:
 		a.account, a.notice, a.stage = msg.account, "", connecting
 		return a.enter
@@ -238,20 +285,19 @@ func (a *app) onLogin(msg loggedIn) tea.Cmd {
 }
 
 func (a *app) enter() tea.Msg {
-	rooms, err := a.chat.Rooms(a.ctx)
+	rooms, err := a.chat.Rooms(a.ctx, a.account)
 	return entered{rooms, err}
 }
 
 func (a *app) onEntered(msg entered) tea.Cmd {
-	if msg.err != nil || len(msg.rooms) == 0 {
+	if msg.err != nil {
 		a.stage = failed
 		return nil
 	}
 	a.rooms, a.stage = msg.rooms, talking
 	a.input.Reset()
-	a.input.Prompt = "> "
 	context.AfterFunc(a.ctx, a.leave)
-	return tea.Batch(a.openRoom(msg.rooms[0]), presenceTick())
+	return tea.Batch(a.goHome(), presenceTick())
 }
 
 func (a *app) onFinished(msg finished) tea.Cmd {
@@ -267,8 +313,22 @@ func (a *app) onFinished(msg finished) tea.Cmd {
 	if msg.account != nil {
 		a.account = *msg.account
 	}
+	a.forget(msg.from, msg.typed)
+	cmd := a.follow(msg)
 	a.notice = msg.notice
-	a.forget(msg.typed)
+	return cmd
+}
+
+func (a *app) follow(msg finished) tea.Cmd {
+	if len(msg.rooms) > 0 {
+		a.setRooms(msg.rooms)
+	}
+	if i := a.roomIndex(msg.open); i >= 0 {
+		return a.visit(a.rooms[i])
+	}
+	if msg.exit && msg.from == a.room.ID {
+		return a.goHome()
+	}
 	return nil
 }
 
@@ -293,17 +353,33 @@ func explain(err error) string {
 	case errors.Is(err, chat.ErrTooFast):
 		return "Too fast. Wait a few seconds."
 	case errors.Is(err, chat.ErrReadOnly):
-		return "Guests can only read."
+		return "You need an SSH key for that."
 	case errors.Is(err, chat.ErrNotAdmin):
 		return "Only admins can do that."
 	case errors.Is(err, chat.ErrAdminBan):
 		return "Admins cannot be banned."
 	case errors.Is(err, chat.ErrRoomName):
-		return "Use 2 to 20 of a-z, 0-9 and -."
-	case errors.Is(err, store.ErrRoomExists):
-		return "That room already exists."
+		return "Use 1 to 20 characters."
+	case errors.Is(err, chat.ErrMakingFast):
+		return "Too many new rooms. Try again in an hour."
+	case errors.Is(err, chat.ErrTooManyTries):
+		return "Too many wrong codes. Try again in 10 minutes."
+	case errors.Is(err, store.ErrBadCode):
+		return "No room has that code."
+	case errors.Is(err, store.ErrRoomFull):
+		return "That room is full."
+	case errors.Is(err, store.ErrTooManyRooms):
+		return "You have too many rooms. Leave one first."
+	case errors.Is(err, store.ErrTooManyDirects):
+		return "You have too many direct chats. Leave one first."
+	case errors.Is(err, store.ErrNotOwner):
+		return "Only the room owner can do that."
+	case errors.Is(err, store.ErrNotMember):
+		return noLongerIn
+	case errors.Is(err, store.ErrAlone):
+		return "They left this chat. Use /dm to invite them again."
 	case errors.Is(err, store.ErrNotFound):
-		return "No such nickname."
+		return "Nobody you share a room with has that nickname."
 	default:
 		slog.Error("request failed", "error", err)
 		return "Something went wrong. Try again."
@@ -327,7 +403,12 @@ func (a *app) draw() ([]string, *tea.Cursor) {
 	case naming:
 		lines, cursor := a.drawWelcome()
 		return cutAll(lines, a.width), cursor
+	case keyless:
+		return a.drawKeyless(), nil
 	case talking:
+		if a.atHome() {
+			return a.drawHome()
+		}
 		return a.drawRoom()
 	case banned:
 		return cutAll([]string{"This key is banned.", "", "Press any key to leave."}, a.width), nil

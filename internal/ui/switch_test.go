@@ -29,19 +29,19 @@ func (c *countingChat) query() func() {
 	return func() { c.running.Add(-1) }
 }
 
-func (c *countingChat) History(ctx context.Context, room, before int64) ([]store.Message, error) {
+func (c *countingChat) History(ctx context.Context, a chat.Account, room, before int64) ([]store.Message, error) {
 	defer c.query()()
 	c.loads.Add(1)
-	return c.fakeChat.History(ctx, room, before)
+	return c.fakeChat.History(ctx, a, room, before)
 }
 
-func (c *countingChat) Online(ctx context.Context, room int64) ([]string, error) {
+func (c *countingChat) People(ctx context.Context, a chat.Account, room int64) ([]store.Person, error) {
 	defer c.query()()
-	return c.fakeChat.Online(ctx, room)
+	return c.fakeChat.People(ctx, a, room)
 }
 
 func TestHoldingTabDoesNotFloodPostgres(t *testing.T) {
-	f := &fakeChat{account: chat.Account{Guest: true}, rooms: []store.Room{{ID: 2, Name: "dev"}, {ID: 3, Name: "random"}}}
+	f := &fakeChat{rooms: []store.Room{{ID: 2, Name: "dev"}, {ID: 3, Name: "random"}}}
 	d := inRoom(t, f)
 	d.settle()
 	counting := &countingChat{fakeChat: f, slow: 5 * time.Millisecond}

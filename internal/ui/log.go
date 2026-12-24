@@ -144,6 +144,13 @@ func (l *messageLog) oldest() int64 {
 	return l.entries[0].message.ID
 }
 
+func (l *messageLog) newest() int64 {
+	if len(l.entries) == 0 {
+		return 0
+	}
+	return l.entries[len(l.entries)-1].message.ID
+}
+
 func (l *messageLog) visible() []string {
 	need := l.height + l.offset
 	var tail []string
